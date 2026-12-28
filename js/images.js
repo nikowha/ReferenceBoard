@@ -9,7 +9,7 @@ export const touchDevice = navigator.maxTouchPoints > 1 && !matchMedia('(any-poi
 async function decode(blob) {
   try { return await createImageBitmap(blob); } catch {
     const img = new Image(); img.src = URL.createObjectURL(blob);
-    try { await img.decode(); return await createImageBitmap(img); } finally { URL.revokeObjectURL(img.src); }
+    try { await img.decode(); return canvas(img, img.naturalWidth, img.naturalHeight); } finally { URL.revokeObjectURL(img.src); }
   }
 }
 function canvas(bmp, w, h) {
@@ -40,7 +40,7 @@ export async function ingest(file) {
     const a = { h, ext, t: EXT[th.type] || 'png', w: bmp.width, h2: bmp.height, size: blob.size, name: file.name || 'image' };
     await db.putNew(a, new Blob([buf], { type: S.MIME[ext] }), th);
     return a;
-  } finally { bmp.close(); }
+  } finally { bmp.close?.(); }
 }
 
 // ---- bitmaps affichés ----------------------------------------------------------------
@@ -90,13 +90,16 @@ function pump() {
 export const retry = () => { failed.clear(); onReady(); };
 
 async function loadLevel({ k, a, level }) {
-  const blob = level <= THUMB ? await S.thumb(a) || await db.get('hd', a.h) : await S.hd(a);
+  const blob = level <= THUMB ? await S.thumb(a) || await db.getFile('hd', a.h) : await S.hd(a);
   if (!blob) { failed.set(k, Date.now() + 15000); return; }
   const max = Math.max(a.w, a.h2), cap = max * Math.min(1, Math.sqrt(MAX_PIXELS / (a.w * a.h2)));
   const z = Math.min(level, cap) / max;
-  const bmp = z >= 1 ? await createImageBitmap(blob) : await createImageBitmap(blob, {
-    resizeWidth: Math.max(1, Math.round(a.w * z)), resizeHeight: Math.max(1, Math.round(a.h2 * z)), resizeQuality: 'high',
-  });
+  const w = Math.max(1, Math.round(a.w * z)), h = Math.max(1, Math.round(a.h2 * z));
+  let bmp;
+  if (z >= 1) bmp = await decode(blob);
+  else try { bmp = await createImageBitmap(blob, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' }); } catch {
+    const full = await decode(blob); bmp = canvas(full, w, h); full.close?.(); // ancien Safari
+  }
   if (!cache.has(a.h)) cache.set(a.h, new Map());
   const e = { h: a.h, level, bmp, bytes: bmp.width * bmp.height * 4, used: frame };
   cache.get(a.h).set(level, e); bytes += e.bytes;
@@ -104,7 +107,7 @@ async function loadLevel({ k, a, level }) {
     const old = [...cache.values()].flatMap((m) => [...m.values()]).filter((x) => x.used < frame && x !== e).sort((x, y) => x.used - y.used);
     for (const x of old) {
       if (bytes < BUDGET * 0.8) break;
-      x.bmp.close(); bytes -= x.bytes; cache.get(x.h).delete(x.level);
+      x.bmp.close?.(); bytes -= x.bytes; cache.get(x.h).delete(x.level);
     }
   }
 }

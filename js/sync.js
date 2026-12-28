@@ -16,6 +16,7 @@ let running = null, again = false, timer;
 export const schedule = (ms = 2500) => { clearTimeout(timer); timer = setTimeout(() => sync(), ms); };
 
 export function sync() {
+  if (!S.owned()) return Promise.resolve();
   if (running) { again = true; return running; }
   if (!dbx.connected()) { set('local'); return Promise.resolve(); }
   if (!navigator.onLine) { set('offline'); return Promise.resolve(); }
@@ -42,7 +43,7 @@ async function pass() {
   // Les images partent avant les boards : aucun appareil ne voit une image sans fichier.
   const queue = await db.all('queue'); status.uploads = queue.length; S.emit('status');
   await pool(queue, 3, async (q) => {
-    const [t, f] = await Promise.all([db.get('thumbs', q.h), db.get('hd', q.h)]);
+    const [t, f] = await Promise.all([db.getFile('thumbs', q.h), db.getFile('hd', q.h)]);
     if (f) await dbx.upload(S.hdPath(q), f);
     if (t) await dbx.upload(S.thumbPath(q), t);
     await db.del('queue', q.h); status.uploads--; S.emit('status');

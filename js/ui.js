@@ -34,7 +34,13 @@ export function toast(text, action, label) {
 let settle = null;
 /** Ouvre un dialogue ; build(close) renvoie son contenu. Résout avec la valeur passée à close. */
 export function dialog(title, build) {
-  const d = $('dlg'); if (d.open) d.close();
+  const d = $('dlg');
+  if (!d.showModal) { // iPadOS avant 15.4 : <dialog> n'existe pas
+    d.close = () => { d.removeAttribute('open'); d.onclose?.(); };
+    Object.defineProperty(d, 'open', { configurable: true, get: () => d.hasAttribute('open') });
+    d.classList.add('old');
+  }
+  if (d.open) d.close();
   settle?.(); // un dialogue remplacé se termine sans réponse
   return new Promise((ok) => {
     const done = settle = (v) => { if (settle === done) settle = null; ok(v); };
@@ -43,7 +49,7 @@ export function dialog(title, build) {
     // L'événement « close » arrive en différé : celui du dialogue précédent est ignoré.
     d.onclose = () => { if (!d.open) done(); };
     d.onclick = (e) => { if (e.target === d) { const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); } };
-    d.showModal();
+    if (d.showModal) d.showModal(); else d.setAttribute('open', '');
   });
 }
 export const confirmBox = (title, text, yes) => dialog(title, (close) => [

@@ -10,7 +10,7 @@
 // group = { id, name, color, u }
 // dead  = { id: date de suppression }
 
-export const uid = () => crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+export const uid = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 let last = 0;
 export const now = () => (last = Math.max(Date.now(), last + 1));

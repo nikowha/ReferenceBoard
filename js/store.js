@@ -13,12 +13,20 @@ export const on = (type, fn) => bus.addEventListener(type, (e) => fn(e.detail));
 export const recs = new Map();
 const timers = new Map(), histories = new Map();
 
+// Une seule fenêtre écrit : la dernière ouverte prend la main, les autres se mettent en pause.
+const me = M.uid(); let lost = false;
+export const claim = () => { try { localStorage.setItem('rb.owner', me); } catch { /* stockage bloqué */ } };
+export function owned() {
+  if (!lost) try { lost = localStorage.getItem('rb.owner') !== me; if (lost) emit('lost'); } catch { /* idem */ }
+  return !lost;
+}
+
 export async function load() {
   for (const r of await db.all('boards')) { recs.set(r.id, r); M.observe(r.doc); }
 }
 export async function saveNow(rec) {
   clearTimeout(timers.get(rec.id)); timers.delete(rec.id);
-  if (recs.has(rec.id)) await db.put('boards', rec);
+  if (recs.has(rec.id) && owned()) await db.put('boards', rec);
 }
 export function save(rec) {
   clearTimeout(timers.get(rec.id));
@@ -101,13 +109,13 @@ const once = (key, fn) => {
 const reachable = () => dbx.connected() && navigator.onLine;
 /** Renvoie le fichier local, sinon le télécharge et le garde ; null si injoignable. */
 export const thumb = (a) => once('t' + a.h, async () => {
-  const b = await db.get('thumbs', a.h);
+  const b = await db.getFile('thumbs', a.h);
   if (b || !reachable()) return b || null;
   const n = new Blob([await dbx.download(thumbPath(a))], { type: MIME[a.t] });
-  await db.put('thumbs', n, a.h); return n;
+  await db.putThumb(a.h, n); return n;
 });
 export const hd = (a) => once('h' + a.h, async () => {
-  const b = await db.get('hd', a.h);
+  const b = await db.getFile('hd', a.h);
   if (b || !reachable()) return b || null;
   const n = new Blob([await dbx.download(hdPath(a))], { type: MIME[a.ext] });
   if (a.size && n.size !== a.size) throw new Error('Image incomplète reçue de Dropbox');

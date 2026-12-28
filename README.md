@@ -39,7 +39,7 @@ Raccourcis : `S` mode sélection, `G` grouper, `C` recadrer, `R` tourner de 90°
 - iPad : Safari peut effacer après 7 jours sans visite les données d'un site **non installé**. Installe l'app.
 - 145 Mo par image au maximum. Les GIF s'affichent sans animation. HEIC et TIFF sont convertis en JPEG si l'appareil sait les lire.
 - Supprimer une image d'un board ne supprime pas son fichier dans Dropbox.
-- Une seule fenêtre de l'app à la fois par navigateur.
+- Une seule fenêtre active par navigateur : la dernière ouverte prend la main, l'autre se met en pause.
 
 ## Développement
 

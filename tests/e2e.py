@@ -177,11 +177,21 @@ with sync_playwright() as pw:
     assert sum(k.startswith('/boards') for k in box.files) == 1 and js(T, "return S.recs.size") == 1; ok('board supprimé pendant son premier envoi : ne revient pas')
     ct.close()
 
+    # ---- navigateur ancien : fonctions récentes absentes
+    co, O = device(b, viewport={'width': 1024, 'height': 1366}, has_touch=True)
+    co.add_init_script("delete AbortSignal.timeout;delete Crypto.prototype.randomUUID;delete HTMLDialogElement.prototype.showModal;delete Navigator.prototype.locks;delete Navigator.prototype.storage;const c=window.createImageBitmap;window.createImageBitmap=(x,o)=>o?Promise.reject(new TypeError()):c(x)")
+    O.reload(); O.wait_for_selector('#home:not([hidden])'); O.click('#new'); O.fill('#dlg input', 'Ancien'); O.keyboard.press('Enter'); O.wait_for_selector('#editor:not([hidden])')
+    O.set_input_files('#files', PICS[:2]); until(O, "Object.keys(W.V.rec.doc.items).length==2"); O.wait_for_timeout(600)
+    O.click('text=Grouper'); O.fill('#dlg input[type=text]', 'G'); O.click('#dlg .btn.main'); assert js(O, "return Object.keys(W.V.rec.doc.groups).length") == 1
+    O.screenshot(path=OUT+'/ancien.png'); co.close(); ok('navigateur ancien : démarrage, import, groupe')
+    # fichier manquant : message clair au lieu d'une page vide
+    cx = b.new_context(service_workers='block'); X = cx.new_page(); X.route('**/js/view.js', lambda r: r.abort()); X.goto(URL); X.wait_for_selector('#boot button'); X.screenshot(path=OUT+'/secours.png'); cx.close(); ok('démarrage raté : écran de secours')
+
     # ---- PWA : relance sans réseau
     cp = b.new_context(); P = cp.new_page(); P.goto(URL); P.evaluate("navigator.serviceWorker.ready"); P.wait_for_timeout(800)
     P.click('#new'); P.fill('#dlg input', 'Local'); P.keyboard.press('Enter'); P.wait_for_selector('#editor:not([hidden])'); P.wait_for_timeout(400)
     cp.set_offline(True); srv.shutdown(); P.reload(); P.wait_for_selector('#editor:not([hidden])'); assert 'Local' in P.inner_text('#bar'); ok('l’app se relance sans réseau, board conservé')
-    P2 = cp.new_page(); P2.goto(URL); P2.wait_for_selector('text=déjà ouverte'); ok('second onglet bloqué proprement')
+    P2 = cp.new_page(); P2.goto(URL); P2.wait_for_selector('.card'); P.wait_for_selector('#paused'); P.click('#paused button'); P.wait_for_selector('#editor:not([hidden])'); P2.wait_for_selector('#paused'); ok('second onglet : prend la main, l’autre se met en pause')
     b.close()
 assert not errors, errors
 print('TOUT EST BON')

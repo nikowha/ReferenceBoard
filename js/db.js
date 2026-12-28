@@ -25,10 +25,17 @@ export const keys = (s) => run([s], 'readonly', (t) => t.objectStore(s).getAllKe
 export const put = (s, v, k) => run([s], 'readwrite', (t) => (k === undefined ? t.objectStore(s).put(v) : t.objectStore(s).put(v, k)));
 export const del = (s, k) => run([s], 'readwrite', (t) => t.objectStore(s).delete(k));
 
-export const putHd = (h, blob) => run(['hd', 'hdmeta'], 'readwrite', (t) => {
-  t.objectStore('hd').put(blob, h);
+// Images gardées en octets bruts : WebKit refuse les Blob dans IndexedDB en navigation privée.
+const pack = async (blob) => ({ type: blob.type, buf: await blob.arrayBuffer() });
+export async function getFile(s, h) {
+  const v = await get(s, h);
+  return v && !(v instanceof Blob) ? new Blob([v.buf], { type: v.type }) : v; // Blob : anciennes versions
+}
+export const putThumb = async (h, blob) => put('thumbs', await pack(blob), h);
+export async function putHd(h, blob) { const f = await pack(blob); return run(['hd', 'hdmeta'], 'readwrite', (t) => {
+  t.objectStore('hd').put(f, h);
   return t.objectStore('hdmeta').put({ h, size: blob.size, at: Date.now() }, h);
-});
+}); }
 /** Retire les HD choisies par pick(metas, enAttente) dans une seule transaction,
  *  pour ne jamais effacer une image réimportée entre la lecture et la suppression. */
 export const trim = (pick) => run(['hd', 'hdmeta', 'queue'], 'readwrite', (t) => {
@@ -37,9 +44,9 @@ export const trim = (pick) => run(['hd', 'hdmeta', 'queue'], 'readwrite', (t) =>
   return m;
 });
 /** Nouvelle image : HD, miniature et file d'envoi écrites ensemble ou pas du tout. */
-export const putNew = (a, hd, thumb) => run(['hd', 'hdmeta', 'thumbs', 'queue'], 'readwrite', (t) => {
-  t.objectStore('hd').put(hd, a.h);
+export async function putNew(a, hd, thumb) { const [f, m] = await Promise.all([pack(hd), pack(thumb)]); return run(['hd', 'hdmeta', 'thumbs', 'queue'], 'readwrite', (t) => {
+  t.objectStore('hd').put(f, a.h);
   t.objectStore('hdmeta').put({ h: a.h, size: hd.size, at: Date.now() }, a.h);
-  t.objectStore('thumbs').put(thumb, a.h);
+  t.objectStore('thumbs').put(m, a.h);
   return t.objectStore('queue').put({ h: a.h, ext: a.ext, t: a.t }, a.h);
-});
+}); }

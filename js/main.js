@@ -279,21 +279,18 @@ S.on('download', () => { bar(); home(); }); S.on('editgroup', groupBox);
 S.on('edited', () => Y.schedule()); S.on('error', fail);
 window.addEventListener('hashchange', route);
 $('new').onclick = () => newBoard().catch(fail); $('settings').onclick = $('home-status').onclick = settings;
-document.addEventListener('visibilitychange', () => { if (document.hidden) { S.flush().catch(fail); if (Y.status.state !== 'local') Y.sync(); } else Y.schedule(0); });
+document.addEventListener('visibilitychange', () => { if (!S.owned()) return; if (document.hidden) { S.flush().catch(fail); if (Y.status.state !== 'local') Y.sync(); } else Y.schedule(0); });
 window.addEventListener('pagehide', () => S.flush().catch(() => {}));
 window.addEventListener('online', () => { I.retry(); Y.schedule(0); Y.resumeDownloads(); });
 window.addEventListener('offline', () => Y.sync());
 setInterval(() => { if (!document.hidden) Y.sync(); }, 60000);
 
-/** Un seul onglet à la fois : deux copies s'écraseraient dans le stockage local. */
-async function soleTab() {
-  if (!navigator.locks) return;
-  const take = (o) => new Promise((ok, ko) => { navigator.locks.request('rb-main', o, () => { ok(); return new Promise(() => {}); }).catch(ko); });
-  try { await take({ signal: AbortSignal.timeout(1500) }); } catch {
-    document.body.replaceChildren(h('main', { id: 'home' }, h('h1', {}, 'ReferenceBoard'), h('p', { class: 'none' }, 'L’app est déjà ouverte dans une autre fenêtre. Ferme-la pour continuer ici.')));
-    await take({}); location.reload(); await new Promise(() => {});
-  }
+function paused() {
+  if ($('dlg').open) $('dlg').close();
+  document.body.append(h('div', { id: 'paused' }, h('p', {}, 'ReferenceBoard a été ouvert dans une autre fenêtre. Celle-ci est en pause.'), h('button', { class: 'btn main', onclick: () => location.reload() }, 'Continuer ici')));
 }
+S.on('lost', paused);
+window.addEventListener('storage', (e) => { if (e.key === 'rb.owner') S.owned(); });
 async function worker() {
   if (!('serviceWorker' in navigator)) return;
   const had = !!navigator.serviceWorker.controller, reg = await navigator.serviceWorker.register('sw.js');
@@ -302,10 +299,10 @@ async function worker() {
   if (had) navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
 }
 async function boot() {
-  await soleTab(); await S.load();
+  S.claim(); await S.load();
   let back = false; try { back = await dbx.handleRedirect(); await Y.adopt(); } catch (e) { fail(e); }
-  route(); if (back) toast('Dropbox connecté.');
+  route(); window.rbReady?.(); if (back) toast('Dropbox connecté.');
   worker().catch(console.warn);
   await Y.sync(); Y.resumeDownloads();
 }
-boot().catch((e) => { fail(e); $('home').hidden = false; });
+boot().catch((e) => { console.error(e); window.rbFail?.(e); });
