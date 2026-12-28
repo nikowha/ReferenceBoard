@@ -221,7 +221,8 @@ function begin() { // premier déplacement au-delà du seuil
   const { id, gid, touch, add } = start;
   if (gid) { if (V.group !== gid) select(members(gid), gid); mode = 'move'; }
   // Au doigt, glisser sur une image non sélectionnée déplace la vue, pas l'image.
-  else if (id && (V.sel.has(id) || !touch)) { if (!V.sel.has(id)) select(add ? [...V.sel, id] : [id]); mode = 'move'; }
+  // En mode sélection, seul un glisser parti d'une image déjà choisie déplace ; sinon il trace un cadre.
+  else if (id && (V.sel.has(id) || !(touch || V.multi))) { if (!V.sel.has(id)) select(add ? [...V.sel, id] : [id]); mode = 'move'; }
   else if (touch && !V.multi) mode = 'pan';
   else { mode = 'marquee'; start.keep = add ? new Set(V.sel) : new Set(); }
   if (mode === 'move') start.base = new Map(selected().map((i) => [i.id, i]));
@@ -278,6 +279,11 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 function tap({ p, id, gid, add }) {
   const t = performance.now(), dbl = lastTap && t - lastTap.t < 350 && near(lastTap.p, p.x, p.y, 24) && lastTap.id === (id || gid);
   lastTap = { t, p, id: id || gid };
+  if (gid && add) { // ajoute ou retire tout le groupe
+    const m = members(gid), n = new Set(V.sel), full = m.every((k) => n.has(k));
+    for (const k of m) full ? n.delete(k) : n.add(k);
+    return select(n);
+  }
   if (gid) { select(members(gid), gid); if (dbl) S.emit('editgroup', gid); return; }
   if (id && dbl && !add) { select([id]); return fit([items()[id]]); }
   if (id && add) { const n = new Set(V.sel); n.has(id) ? n.delete(id) : n.add(id); return select(n); }

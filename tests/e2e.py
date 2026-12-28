@@ -158,6 +158,12 @@ with sync_playwright() as pw:
     js(T, "W.select([])"); p0 = items(T); x = at(T, 'mousse.jpg'); swipe(x, (60, 40)); assert items(T) == p0; y = at(T, 'mousse.jpg'); assert abs(y[0]-x[0]-60) < 1, (x, y); ok('doigt sur image non sélectionnée : déplace la vue')
     T.touchscreen.tap(*y); swipe(y, (60, 40)); assert items(T) != p0; ok('doigt sur image sélectionnée : déplace l’image')
     z = js(T, "return W.V.cam.z"); touch('touchStart', (400, 600), (600, 600)); touch('touchMove', (300, 600), (700, 600)); touch('touchEnd'); assert abs(js(T, "return W.V.cam.z")/z-2) < .01; ok('pincer pour zoomer')
+    # mode sélection : une à une, puis cadre parti d'une image
+    js(T, "W.select([]);W.fit()"); T.wait_for_timeout(300); T.click('#pick button'); n = lambda: js(T, "return W.V.sel.size"); p1 = items(T)
+    T.touchscreen.tap(*at(T, 'roche_1.jpg')); T.touchscreen.tap(*at(T, 'mousse.jpg')); assert n() == 2
+    T.screenshot(path=OUT+'/selection.png'); T.touchscreen.tap(*at(T, 'mousse.jpg')); assert n() == 1; ok('mode sélection : ajout et retrait un par un')
+    a, c = at(T, 'ciel_1.jpg'), at(T, 'ciel_2.jpg'); swipe(a, (c[0]-a[0], c[1]-a[1])); assert n() >= 3 and items(T) == p1, n(); ok('mode sélection : cadre, sans rien déplacer')
+    T.click('#pick >> text=Tout'); assert n() == 5; T.click('#pick .end'); assert n() == 5 and not js(T, "return W.V.multi")
     js(T, "W.select(Object.keys(W.V.rec.doc.items).slice(0,3));W.groupSelection('Volcan','#3f8efc');W.fit()"); T.wait_for_timeout(700); T.screenshot(path=OUT+'/ipad.png')
     # autre compte Dropbox : rien n'est effacé, tout est renvoyé
     sync(T); assert len(box.files) == 11, list(box.files)

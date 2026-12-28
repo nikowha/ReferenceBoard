@@ -78,7 +78,6 @@ function bar() {
     h('span', { class: 'grow' }),
     tb('add', 'Images', 'Ajouter des images', () => $('files').click()),
     tb('paste', 'Coller', `Coller une image (${mod}V)`, paste),
-    tb('multi', 'Sélection', 'Sélection multiple', () => { V.multi = !V.multi; bar(); }, { pressed: String(V.multi) }),
     tb('fit', 'Tout voir', 'Cadrer la sélection ou tout le board (F)', fitView),
     h('button', { title: 'Mode hors ligne', onclick: () => offline(r) }, icon('offline'), h('span', {}, off || 'Hors ligne')),
     h('button', { class: 'status' + (['auth', 'error'].includes(Y.status.state) ? ' warn' : ''), title: Y.status.message || 'Cloud', onclick: settings }, st || 'Cloud'));
@@ -87,8 +86,20 @@ function bar() {
 }
 const fitView = () => { const s = W.selected(); W.fit(s.length ? s : undefined); };
 
+// Mode sélection : bouton toujours visible sur le board.
+const setPick = (v) => { if (V.crop) W.endCrop(true); V.multi = v; W.redraw(); picker(); };
+function picker() {
+  const el = $('pick'), all = Object.keys(V.rec?.doc.items || {}), n = V.sel.size;
+  el.hidden = !all.length || !!V.crop; el.classList.toggle('on', V.multi);
+  if (!V.multi) return el.replaceChildren(h('button', { title: 'Sélectionner plusieurs images (S)', onclick: () => setPick(true) }, icon('multi'), 'Sélectionner'));
+  el.replaceChildren(h('span', {}, n ? plural(n, 'sélectionnée') : 'Touche des images ou trace un cadre'),
+    h('button', { onclick: () => W.select(n === all.length ? [] : all) }, n === all.length ? 'Aucune' : 'Tout'),
+    h('button', { class: 'end', title: 'Quitter le mode sélection (Échap)', onclick: () => setPick(false) }, 'Terminer'));
+}
+
 let sig = '';
 function tools(force) {
+  picker();
   const s = V.rec ? W.selected() : [], t = $('tools');
   const key = [V.crop?.id, V.group, s.length, s.some((i) => i.g), s.some((i) => i.rot)].join();
   if (key === sig && !force) return; sig = key;
@@ -250,7 +261,7 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && e.target.tagName !== 'BUTTON') f = () => W.setSpace(true);
   else if (V.crop) f = { escape: () => W.endCrop(false), enter: () => W.endCrop(true) }[k];
   else if (m) f = { z: () => S.undo(V.rec, e.shiftKey), y: () => S.undo(V.rec, true), a: () => W.select(Object.keys(V.rec.doc.items)), d: W.duplicate, 0: () => W.fit() }[k];
-  else f = { delete: W.removeSelection, backspace: W.removeSelection, escape: () => W.select([]), f: fitView, r: () => W.rotate90(e.shiftKey ? -1 : 1), h: W.mirror, l: W.arrange,
+  else f = { delete: W.removeSelection, backspace: W.removeSelection, escape: () => (V.multi ? setPick(false) : W.select([])), s: () => setPick(!V.multi), f: fitView, r: () => W.rotate90(e.shiftKey ? -1 : 1), h: W.mirror, l: W.arrange,
     c: () => W.selected().length === 1 && W.startCrop(W.selected()[0].id), g: () => W.selected().length && groupBox(V.group) }[k];
   if (f) { e.preventDefault(); f(); }
 });

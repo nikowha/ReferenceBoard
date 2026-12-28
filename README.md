@@ -18,11 +18,11 @@ Board infini d'images de référence, dans l'esprit de PureRef. PWA pour Windows
 |---|---|---|
 | Se déplacer | clic molette, clic droit ou Espace + glisser | glisser hors sélection, ou à deux doigts |
 | Zoomer | molette, pincer le trackpad | pincer |
-| Sélectionner plusieurs images | cadre, Maj + clic | bouton Sélection |
+| Sélectionner plusieurs images | tracer un cadre, Maj + clic, ou bouton *Sélectionner* | bouton *Sélectionner*, puis toucher les images une à une ou tracer un cadre |
 | Déplacer un groupe | glisser son titre ou sa bordure | idem |
 | Voir une image de près | double-clic | double toucher |
 
-Raccourcis : `G` grouper, `C` recadrer, `R` tourner de 90°, `H` miroir, `L` ranger, `F` cadrer, `Suppr`, `Ctrl/⌘ + Z / Y / D / A`.
+Raccourcis : `S` mode sélection, `G` grouper, `C` recadrer, `R` tourner de 90°, `H` miroir, `L` ranger, `F` cadrer, `Suppr`, `Ctrl/⌘ + Z / Y / D / A`.
 
 ## Choix faits
 
