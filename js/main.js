@@ -87,14 +87,17 @@ function bar() {
 const fitView = () => { const s = W.selected(); W.fit(s.length ? s : undefined); };
 
 // Mode sélection : bouton toujours visible sur le board.
-const setPick = (v) => { if (V.crop) W.endCrop(true); V.multi = v; W.redraw(); picker(); };
+const setPick = (v) => { if (V.crop) W.endCrop(true); V.multi = v; V.op = 'add'; W.redraw(); picker(); };
+const setOp = (op) => { V.op = op; W.redraw(); picker(); };
 function picker() {
   const el = $('pick'), all = Object.keys(V.rec?.doc.items || {}), n = V.sel.size;
   el.hidden = !all.length || !!V.crop; el.classList.toggle('on', V.multi);
   if (!V.multi) return el.replaceChildren(h('button', { title: 'Sélectionner plusieurs images (S)', onclick: () => setPick(true) }, icon('multi'), 'Sélectionner'));
-  el.replaceChildren(h('span', {}, n ? plural(n, 'sélectionnée') : 'Touche des images ou trace un cadre'),
+  const op = (id, label, title) => h('button', { title, 'aria-pressed': String(V.op === id), onclick: () => setOp(id) }, label);
+  el.replaceChildren(h('div', {}, h('span', { class: 'grow' }, n ? plural(n, 'sélectionnée') : 'Touche ou trace un cadre'),
     h('button', { onclick: () => W.select(n === all.length ? [] : all) }, n === all.length ? 'Aucune' : 'Tout'),
-    h('button', { class: 'end', title: 'Quitter le mode sélection (Échap)', onclick: () => setPick(false) }, 'Terminer'));
+    h('button', { class: 'end', title: 'Quitter le mode sélection (Échap)', onclick: () => setPick(false) }, 'Terminer')),
+    h('div', { class: 'ops', role: 'group', 'aria-label': 'Effet de la sélection' }, op('add', '+ Add', 'Ajouter à la sélection'), op('remove', '− Remove', 'Enlever de la sélection')));
 }
 
 let sig = '';

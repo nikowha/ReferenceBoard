@@ -9,10 +9,11 @@ const PAD = 14, TITLE = 26, BG = '#2b2b2c', INK = '#f2f2f0';
 const css = "600 13px system-ui, -apple-system, 'Segoe UI', sans-serif";
 
 export const V = {
-  rec: null, cam: { x: 0, y: 0, z: 1 }, sel: new Set(), group: null, multi: false,
+  rec: null, cam: { x: 0, y: 0, z: 1 }, sel: new Set(), group: null, multi: false, op: 'add', // op : 'add' ou 'remove', en mode sélection
   crop: null, // { id, box, start } pendant un recadrage
 };
 let W = 0, H = 0, dpr = 1, order = [], preview = null, marquee = null, raf = 0, moving = 0, spaceDown = false;
+const removing = () => V.multi && V.op === 'remove';
 const changed = () => { S.emit('selection'); redraw(); };
 
 export const redraw = () => { raf ||= requestAnimationFrame(draw); };
@@ -138,7 +139,7 @@ function handles() {
   const q = (s.length === 1 ? G.corners(s[0]) : [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }]).map(toScreen);
   const top = { x: (q[0].x + q[1].x) / 2, y: (q[0].y + q[1].y) / 2 }, c = { x: (q[0].x + q[2].x) / 2, y: (q[0].y + q[2].y) / 2 };
   const d = Math.hypot(top.x - c.x, top.y - c.y) || 1, wide = Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y);
-  if (Math.min(d * 2, wide) < 30) return { quad: q };
+  if (removing() || Math.min(d * 2, wide) < 30) return { quad: q };
   const off = V.group ? 58 : 32;
   return { quad: q, top, c, rot: { x: top.x + (top.x - c.x) / d * off, y: top.y + (top.y - c.y) / d * off } };
 }
@@ -219,7 +220,8 @@ cv.addEventListener('pointerdown', (e) => {
 
 function begin() { // premier déplacement au-delà du seuil
   const { id, gid, touch, add } = start;
-  if (gid) { if (V.group !== gid) select(members(gid), gid); mode = 'move'; }
+  if (removing()) { mode = 'marquee'; start.keep = new Set(V.sel); } // retirer ne déplace jamais rien
+  else if (gid) { if (V.group !== gid) select(members(gid), gid); mode = 'move'; }
   // Au doigt, glisser sur une image non sélectionnée déplace la vue, pas l'image.
   // En mode sélection, seul un glisser parti d'une image déjà choisie déplace ; sinon il trace un cadre.
   else if (id && (V.sel.has(id) || !(touch || V.multi))) { if (!V.sel.has(id)) select(add ? [...V.sel, id] : [id]); mode = 'move'; }
@@ -256,7 +258,9 @@ cv.addEventListener('pointermove', (e) => {
   } else if (mode === 'marquee') {
     marquee = { a: start.w, b: w };
     const b = { x: Math.min(w.x, start.w.x), y: Math.min(w.y, start.w.y), w: Math.abs(dx), h: Math.abs(dy) };
-    select([...start.keep, ...order.filter((id) => G.overlaps(G.bbox([items()[id]]), b))]);
+    const hit = order.filter((id) => G.overlaps(G.bbox([items()[id]]), b));
+    if (removing()) { const out = new Set(hit); select([...start.keep].filter((id) => !out.has(id))); }
+    else select([...start.keep, ...hit]);
   } else if (mode === 'crop') {
     const i = items()[V.crop.id], d = G.rotate(dx, dy, -i.rot);
     V.crop.box = G.dragCrop(start.box, start.h.hx, start.h.hy, d.x / (i.a.w * i.s), d.y / (i.a.h2 * i.s), i.flip);
@@ -279,6 +283,11 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 function tap({ p, id, gid, add }) {
   const t = performance.now(), dbl = lastTap && t - lastTap.t < 350 && near(lastTap.p, p.x, p.y, 24) && lastTap.id === (id || gid);
   lastTap = { t, p, id: id || gid };
+  if (V.multi) { // Add / Remove : l'action est explicite, pas de bascule
+    const n = new Set(V.sel);
+    for (const k of gid ? members(gid) : id ? [id] : []) V.op === 'remove' ? n.delete(k) : n.add(k);
+    return select(n);
+  }
   if (gid && add) { // ajoute ou retire tout le groupe
     const m = members(gid), n = new Set(V.sel), full = m.every((k) => n.has(k));
     for (const k of m) full ? n.delete(k) : n.add(k);

@@ -1,6 +1,6 @@
 // Garde l'app elle-même disponible sans réseau. Les images sont dans IndexedDB, pas ici.
 // VERSION est calculée par « npm run release » : ne pas la modifier à la main.
-const VERSION = '4eb744499dff';
+const VERSION = 'ab18f357f4ff';
 const FILES = ['./', 'style.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   ...['config', 'db', 'dropbox', 'geom', 'images', 'main', 'model', 'store', 'sync', 'ui', 'view'].map((f) => `js/${f}.js`)];
 const NAME = 'referenceboard-' + VERSION;
