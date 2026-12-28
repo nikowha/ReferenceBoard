@@ -1,0 +1,12 @@
+{
+  "name": "referenceboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "release": "node tools/version.mjs",
+    "test": "node --test tests/*.test.js && node tools/version.mjs --check",
+    "test:e2e": "python3 tests/e2e.py"
+  }
+}

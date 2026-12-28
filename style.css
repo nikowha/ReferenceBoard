@@ -1,0 +1,70 @@
+/* Interface sans teinte : seules les images et les groupes portent de la couleur. */
+:root { color-scheme: dark; --bg: #2b2b2c; --bar: #1f1f20; --up: #39393b; --line: #4a4a4c; --ink: #f2f2f0; --dim: #b4b4b2; --focus: #fff;
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 0; background: none; border-radius: 6px; }
+button:disabled { opacity: .35; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.grow { flex: 1; min-width: 0; }
+.btn { min-height: 40px; padding: 0 14px; background: var(--up); white-space: nowrap; }
+.btn.main { background: var(--ink); color: #1b1b1c; font-weight: 600; }
+.status { min-height: 40px; padding: 0 8px; color: var(--dim); font-size: 13px; white-space: nowrap; }
+.status.warn { color: var(--ink); text-decoration: underline; }
+
+#home { min-height: 100%; padding: calc(20px + env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) 40px max(20px, env(safe-area-inset-left)); max-width: 1280px; margin: auto; }
+#home header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 24px; }
+h1 { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+#notice { background: var(--up); border-radius: 8px; padding: 14px 16px; margin-bottom: 20px; display: flex; gap: 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+#list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 20px; }
+.card { position: relative; }
+.card > button.open { display: block; width: 100%; text-align: left; padding: 0; }
+.card canvas { display: block; width: 100%; aspect-ratio: 16/10; background: #232324; border-radius: 6px; }
+.card .open:hover canvas { background: #1c1c1d; }
+.card b { display: block; margin: 10px 44px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card small { color: var(--dim); font-size: 13px; }
+.card .more { position: absolute; right: 0; bottom: 0; width: 44px; height: 44px; font-size: 20px; line-height: 1; }
+.none { color: var(--dim); grid-column: 1/-1; padding: 48px 0; max-width: 46ch; }
+
+#editor { position: fixed; inset: 0; display: flex; flex-direction: column; }
+#bar { display: flex; align-items: center; gap: 2px; background: var(--bar); padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left)); overflow-x: auto; scrollbar-width: none; flex: none; }
+#bar button { min-width: 44px; height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; white-space: nowrap; flex: none; }
+#bar button:hover:not(:disabled), #tools button:hover { background: var(--up); }
+#bar button[aria-pressed=true] { background: var(--ink); color: #1b1b1c; }
+#bar .name { font-weight: 600; flex: 0 1 auto; max-width: 30vw; min-width: 60px; }
+#bar .name span { overflow: hidden; text-overflow: ellipsis; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+#board { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; color: var(--dim); pointer-events: none; padding: 20px; }
+#empty button { pointer-events: auto; }
+#empty p { margin: 0; max-width: 40ch; }
+#tools { position: absolute; bottom: calc(14px + env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: flex; background: var(--bar); border-radius: 10px; padding: 4px; max-width: calc(100% - 16px); width: max-content; overflow-x: auto; scrollbar-width: none; box-shadow: 0 6px 24px #0007; }
+#tools button { min-width: 58px; height: 52px; padding: 4px 7px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11.5px; flex: none; }
+.drop #stage::after { content: ''; position: absolute; inset: 8px; border: 2px dashed var(--ink); border-radius: 8px; pointer-events: none; }
+
+dialog { border: 0; border-radius: 12px; background: var(--bar); color: var(--ink); padding: 22px; width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; box-shadow: 0 16px 60px #000a; }
+dialog::backdrop { background: #0008; }
+dialog h2 { font-size: 18px; margin: 0 0 12px; }
+dialog h3 { font-size: 15px; margin: 20px 0 6px; }
+dialog p { margin: 0 0 12px; color: var(--dim); }
+dialog p.strong { color: var(--ink); }
+dialog a { color: var(--ink); }
+dialog label { display: block; margin: 0 0 14px; }
+dialog input[type=text] { width: 100%; height: 44px; padding: 0 12px; margin-top: 5px; font-size: 16px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; user-select: text; -webkit-user-select: text; }
+.row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; flex-wrap: wrap; }
+.stack { display: grid; gap: 8px; }
+.stack .btn { min-height: 44px; }
+.choice { text-align: left; padding: 12px 14px; background: var(--up); width: 100%; }
+.choice b { display: block; } .choice span { color: var(--dim); font-size: 13.5px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.swatches button, .swatches input { width: 40px; height: 40px; border-radius: 6px; padding: 0; border: 0; }
+.swatches input { background: none; cursor: pointer; }
+.swatches [aria-checked=true] { outline: 2px solid var(--ink); outline-offset: 2px; }
+progress { width: 100%; height: 8px; accent-color: var(--ink); }
+code { background: var(--bg); padding: 2px 6px; border-radius: 4px; word-break: break-all; user-select: all; -webkit-user-select: all; }
+#toast { position: fixed; left: 50%; top: calc(62px + env(safe-area-inset-top)); transform: translateX(-50%); background: var(--ink); color: #1b1b1c; border-radius: 8px; padding: 10px 16px; max-width: calc(100vw - 24px); display: flex; gap: 12px; align-items: center; z-index: 5; box-shadow: 0 6px 24px #0007; }
+#toast button { font-weight: 700; text-decoration: underline; min-height: 32px; }
+@media (max-width: 1000px) { #bar button:not(.name) span.l { display: none; } }

@@ -1,0 +1,46 @@
+# ReferenceBoard
+
+Board infini d'images de référence, dans l'esprit de PureRef. PWA pour Windows 11, Linux, Mac et iPad. Les images et les boards sont stockés dans **ton** Dropbox ; aucun serveur intermédiaire.
+
+## Mise en route (une fois)
+
+1. **Héberger l'app** : sur GitHub, *Settings → Pages → Deploy from a branch → `main` / `(root)`*. L'app arrive sur `https://nikowha.github.io/ReferenceBoard/`.
+2. **Créer l'app Dropbox** : [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps) → *Create app* → *Scoped access* → **App folder**.
+   - Onglet *Permissions* : coche `files.content.read` et `files.content.write`, puis *Submit*.
+   - Onglet *Settings* → *Redirect URIs* : ajoute l'adresse exacte affichée dans les Réglages de ReferenceBoard.
+   - Copie la **App key**. L'*App secret* ne sert pas : ne le mets nulle part.
+3. **Connecter** : dans l'app, *Réglages* → colle la clé → *Se connecter à Dropbox*. Pour ne pas la recoller sur chaque appareil, écris-la dans `js/config.js` (elle est publique par nature), puis `npm run release`.
+4. **Installer** : Chrome ou Edge, icône d'installation dans la barre d'adresse ; Safari sur Mac, *Fichier → Ajouter au Dock* ; iPad, *Partager → Sur l'écran d'accueil*. Sur iPad, connecte Dropbox **après** l'installation. Si le retour de Dropbox échoue, utilise *Se connecter avec un code*.
+
+## Utilisation
+
+| Action | Souris / clavier | Tactile |
+|---|---|---|
+| Se déplacer | clic molette, clic droit ou Espace + glisser | glisser hors sélection, ou à deux doigts |
+| Zoomer | molette, pincer le trackpad | pincer |
+| Sélectionner plusieurs images | cadre, Maj + clic | bouton Sélection |
+| Déplacer un groupe | glisser son titre ou sa bordure | idem |
+| Voir une image de près | double-clic | double toucher |
+
+Raccourcis : `G` grouper, `C` recadrer, `R` tourner de 90°, `H` miroir, `L` ranger, `F` cadrer, `Suppr`, `Ctrl/⌘ + Z / Y / D / A`.
+
+## Choix faits
+
+- **Groupes** : créés à la main. Donner un nom déjà utilisé ajoute les images au groupe existant. Le cadre suit ses images ; sa couleur se choisit dans une palette ou librement.
+- **Images** : miniature de 512 px à l'affichage, HD téléchargée quand le zoom la rend utile. Recadrage et rotation ne modifient jamais le fichier d'origine.
+- **Hors ligne** : le board complet est téléchargé en HD et ne change plus tout seul. Tes modifications partent quand même vers le cloud. Deux mises à jour possibles :
+  - *Ajouter les nouveautés* : rien n'est retiré ni déplacé sur l'appareil ;
+  - *Tout resynchroniser* : copie identique au cloud, suppressions comprises.
+- **Conflits** : fusion image par image, la modification la plus récente gagne.
+- **Authentification** : OAuth PKCE de Dropbox, sans secret. L'app ne voit que son dossier `Applications/<nom de l'app>`.
+
+## Limites connues
+
+- iPad : Safari peut effacer après 7 jours sans visite les données d'un site **non installé**. Installe l'app.
+- 145 Mo par image au maximum. Les GIF s'affichent sans animation. HEIC et TIFF sont convertis en JPEG si l'appareil sait les lire.
+- Supprimer une image d'un board ne supprime pas son fichier dans Dropbox.
+- Une seule fenêtre de l'app à la fois par navigateur.
+
+## Développement
+
+Aucune compilation. `npm start` puis <http://localhost:8080>. Après une modification : `npm run release`, `npm test`, `npm run test:e2e`.

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>ReferenceBoard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.dropboxapi.com https://content.dropboxapi.com; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f1f20">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="ReferenceBoard">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="home" hidden>
+  <header><h1>ReferenceBoard</h1><span class="grow"></span><button id="home-status" class="status"></button><button id="settings" class="btn">Réglages</button><button id="new" class="btn main">Nouveau board</button></header>
+  <div id="notice" hidden></div>
+  <div id="list"></div>
+</main>
+<main id="editor" hidden>
+  <header id="bar"></header>
+  <div id="stage"><canvas id="board" aria-label="Board de références"></canvas><div id="empty" hidden></div><div id="tools" role="toolbar" aria-label="Actions sur la sélection" hidden></div></div>
+</main>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="dlg"></dialog>
+<input id="files" type="file" accept="image/*" multiple hidden>
+<noscript>ReferenceBoard a besoin de JavaScript.</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
