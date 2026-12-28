@@ -175,7 +175,14 @@ with sync_playwright() as pw:
     swipe(a, (60, 60)); assert items(T) == p1 and n() == 5; ok('mode sélection : glisser une image choisie ne la déplace pas')
     T.click('#pick >> text=Remove'); swipe(a, (c[0]-a[0], c[1]-a[1])); assert n() == 3 and items(T) == p1, n(); ok('mode sélection : Remove par cadre, sans rien déplacer')
     T.click('#pick >> text=Tout'); T.click('#pick .end'); assert n() == 5 and not js(T, "return W.V.multi"); T.wait_for_timeout(200); T.screenshot(path=OUT+'/apres.png'); swipe(at(T, 'ciel_1.jpg'), (20, 20)); assert items(T) != p1; js(T, "S.undo(W.V.rec)"); ok('mode quitté : la sélection se déplace à nouveau')
-    js(T, "W.select(Object.keys(W.V.rec.doc.items).slice(0,3));W.groupSelection('Volcan','#3f8efc');W.fit()"); T.wait_for_timeout(700); T.screenshot(path=OUT+'/ipad.png')
+    js(T, "W.select(Object.keys(W.V.rec.doc.items).slice(0,3));W.groupSelection('Volcan','#3f8efc');W.fit()"); T.wait_for_timeout(700); 
+    js(T, "W.select(Object.keys(W.V.rec.doc.items).slice(3));W.groupSelection('Ciel','#5bb85d');W.select([])")
+    if not T.is_visible('#side'): T.click("#bar [title*='liste des groupes']")
+    assert [x.split(chr(10))[0] for x in T.locator('#side button').all_inner_texts()] == ['Ciel', 'Volcan']
+    p2 = items(T); T.click('#side >> text=Ciel'); T.wait_for_timeout(500)
+    v = js(T, "const g=Object.values(W.V.rec.doc.groups).find(q=>q.name=='Ciel'),b=G.bbox(W.members(g.id).map(i=>W.V.rec.doc.items[i])),c=W.V.cam,r=document.getElementById('board').getBoundingClientRect();return [(b.x+b.w/2)*c.z+c.x-r.width/2,(b.y+b.h/2)*c.z+c.y-r.height/2,Math.max(b.w*c.z/r.width,b.h*c.z/r.height)]")
+    assert abs(v[0]) < 2 and abs(v[1]) < 2 and .6 < v[2] < 1 and items(T) == p2, v; T.screenshot(path=OUT+'/ipad.png')
+    w0 = T.locator('#board').bounding_box()['width']; T.click("#bar [title*='liste des groupes']"); T.wait_for_timeout(200); assert not T.is_visible('#side') and T.locator('#board').bounding_box()['width'] > w0 + 200; ok('liste des groupes : cadre la vue, se replie')
     # autre compte Dropbox : rien n'est effacé, tout est renvoyé
     sync(T); assert len(box.files) == 11, list(box.files)
     box.files.clear(); box.account = 'compte2'
@@ -201,7 +208,7 @@ with sync_playwright() as pw:
     co.add_init_script("delete AbortSignal.timeout;delete Crypto.prototype.randomUUID;delete HTMLDialogElement.prototype.showModal;delete Navigator.prototype.locks;delete Navigator.prototype.storage;const c=window.createImageBitmap;window.createImageBitmap=(x,o)=>o?Promise.reject(new TypeError()):c(x)")
     O.reload(); O.wait_for_selector('#home:not([hidden])'); O.click('#new'); O.fill('#dlg input', 'Ancien'); O.keyboard.press('Enter'); O.wait_for_selector('#editor:not([hidden])')
     O.set_input_files('#files', PICS[:2]); until(O, "Object.keys(W.V.rec.doc.items).length==2"); O.wait_for_timeout(600)
-    O.click('text=Grouper'); O.fill('#dlg input[type=text]', 'G'); O.click('#dlg .btn.main'); assert js(O, "return Object.keys(W.V.rec.doc.groups).length") == 1
+    O.click('#tools >> text=Grouper'); O.fill('#dlg input[type=text]', 'G'); O.click('#dlg .btn.main'); assert js(O, "return Object.keys(W.V.rec.doc.groups).length") == 1
     O.screenshot(path=OUT+'/ancien.png'); co.close(); ok('navigateur ancien : démarrage, import, groupe')
     # fichier manquant : message clair au lieu d'une page vide
     cx = b.new_context(service_workers='block'); X = cx.new_page(); X.route('**/js/view.js', lambda r: r.abort()); X.goto(URL); X.wait_for_selector('#boot button'); X.screenshot(path=OUT+'/secours.png'); cx.close(); ok('démarrage raté : écran de secours')

@@ -72,6 +72,7 @@ function bar() {
   const st = statusText(), off = offlineText(r);
   $('bar').replaceChildren(
     tb('back', '', 'Tous les boards', () => go()),
+    tb('side', 'Groupes', sideOpen() ? 'Replier la liste des groupes' : 'Afficher la liste des groupes', () => setSide(!sideOpen()), { pressed: String(sideOpen()) }),
     h('button', { class: 'name', title: 'Renommer', onclick: () => renameBoard(r) }, h('span', {}, r.doc.name)),
     tb('undo', '', `Annuler (${mod}Z)`, () => S.undo(r), { disabled: !S.canUndo(r) }),
     tb('redo', '', `Rétablir (${mod}${mac ? '⇧Z' : 'Y'})`, () => S.undo(r, true), { disabled: !S.canRedo(r) }),
@@ -81,8 +82,32 @@ function bar() {
     tb('fit', 'Tout voir', 'Cadrer la sélection ou tout le board (F)', fitView),
     h('button', { title: 'Mode hors ligne', onclick: () => offline(r) }, icon('offline'), h('span', {}, off || 'Hors ligne')),
     h('button', { class: 'status' + (['auth', 'error'].includes(Y.status.state) ? ' warn' : ''), title: Y.status.message || 'Cloud', onclick: settings }, st || 'Cloud'));
+  side();
   const e = $('empty'); e.hidden = Object.keys(r.doc.items).length > 0;
   if (!e.hidden && !e.firstChild) e.append(h('p', {}, I.touchDevice ? 'Ajoute des images depuis tes photos ou tes fichiers, ou colle une image copiée.' : 'Dépose des images ici, colle-les, ou choisis des fichiers.'), h('button', { class: 'btn main', onclick: () => $('files').click() }, 'Ajouter des images'));
+}
+// Panneau des groupes : ouvert par défaut sur grand écran, l'état est retenu par appareil.
+const narrow = () => innerWidth < 700;
+let sideState; try { sideState = localStorage.getItem('rb.side'); } catch { /* état par défaut */ }
+const sideOpen = () => (sideState ? sideState === '1' : innerWidth >= 1000);
+function setSide(v) { sideState = v ? '1' : '0'; try { localStorage.setItem('rb.side', sideState); } catch { /* sans gravité */ } bar(); }
+let sideKey = '', focused = null;
+function side() {
+  const el = $('side'), { items, groups } = V.rec.doc; el.hidden = !sideOpen(); if (el.hidden) return;
+  const count = {}; for (const i of Object.values(items)) if (i.g) count[i.g] = (count[i.g] || 0) + 1;
+  const list = Object.values(groups).filter((q) => count[q.id]).sort((a, b) => a.name.localeCompare(b.name, 'fr', { numeric: true }));
+  const key = JSON.stringify([V.rec.id, focused, list.map((q) => [q.id, q.name, q.color, count[q.id]])]);
+  if (key === sideKey) return; sideKey = key;
+  el.replaceChildren(h('h2', {}, 'Groupes'), ...(list.length ? list.map((q) => {
+    const dot = h('i', {}); dot.style.background = q.color;
+    return h('button', { title: 'Voir ' + q.name, 'aria-current': q.id === focused ? 'true' : null, onclick: () => showGroup(q.id) }, dot, h('span', {}, q.name), h('small', { 'aria-label': plural(count[q.id], 'image') }, count[q.id]));
+  }) : [h('p', {}, 'Aucun groupe. Sélectionne des images, puis touche « Grouper ».')]));
+}
+/** Cadre la vue sur le groupe sans toucher à la sélection en cours. */
+function showGroup(gid) {
+  focused = gid; if (V.crop) W.endCrop(true);
+  if (narrow()) setSide(false); else side();
+  W.resize(); W.fit(W.members(gid).map((id) => V.rec.doc.items[id]));
 }
 const fitView = () => { const s = W.selected(); W.fit(s.length ? s : undefined); };
 
