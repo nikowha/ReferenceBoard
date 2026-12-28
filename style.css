@@ -48,6 +48,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #pick button { min-height: 44px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 #pick button:hover { background: var(--up); }
 #pick span { padding: 0 10px; font-size: 14px; }
+#pick.edit { background: var(--ink); color: #1b1b1c; }
+#pick.edit button:hover { background: #d9d9d6; }
 #pick.on { background: var(--ink); color: #1b1b1c; }
 #pick.on button:hover { background: #d9d9d6; }
 #pick.on { flex-direction: column; align-items: stretch; gap: 4px; }

@@ -11,7 +11,7 @@ export function h(tag, props = {}, ...kids) {
   e.append(...kids.flat().filter((x) => x != null && x !== false)); return e;
 }
 const P = {
-  back: 'M15 5l-7 7 7 7', undo: 'M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6', redo: 'M15 7l5 5-5 5M20 12H10a6 6 0 0 0-6 6',
+  edit: 'M4 20l1-5L16 4l4 4L9 19zM14 6l4 4', back: 'M15 5l-7 7 7 7', undo: 'M9 7L4 12l5 5M4 12h10a6 6 0 0 1 6 6', redo: 'M15 7l5 5-5 5M20 12H10a6 6 0 0 0-6 6',
   add: 'M12 5v14M5 12h14', paste: 'M9 4h6v3H9zM9 5H6v15h12V5h-3', fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
   multi: 'M4 4h10v10H4zM17 9h3v11H9v-3', offline: 'M12 4v10M8 10l4 4 4-4M5 19h14', group: 'M4 8V4h6l1 4M4 8h16v12H4z',
   ungroup: 'M4 8h16v12H4zM9 14h6', crop: 'M7 3v14h14M3 7h14v14', rotate: 'M19 12a7 7 0 1 1-2-5M19 3v5h-5', level: 'M3 12h18M7 8v8M17 8v8',

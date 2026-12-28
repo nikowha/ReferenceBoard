@@ -9,7 +9,8 @@ const PAD = 14, TITLE = 26, BG = '#2b2b2c', INK = '#f2f2f0', SELECT = '#0a84ff';
 const css = "600 13px system-ui, -apple-system, 'Segoe UI', sans-serif";
 
 export const V = {
-  rec: null, cam: { x: 0, y: 0, z: 1 }, sel: new Set(), group: null, multi: false, op: 'add', // op : 'add' ou 'remove', en mode sélection
+  rec: null, cam: { x: 0, y: 0, z: 1 }, sel: new Set(), group: null, edit: false, multi: false, // edit : redimensionner et tourner ; multi : mode sélection
+   op: 'add', // op : 'add' ou 'remove', en mode sélection
   crop: null, // { id, box, start } pendant un recadrage
 };
 let W = 0, H = 0, dpr = 1, order = [], preview = null, marquee = null, raf = 0, moving = 0, spaceDown = false;
@@ -24,7 +25,7 @@ export const selected = () => [...V.sel].map(item).filter(Boolean);
 export const members = (gid) => Object.keys(items()).filter((id) => items()[id].g === gid);
 
 export function openView(rec) {
-  V.rec = rec; V.sel = new Set(); V.group = null; V.crop = null; V.multi = false; preview = null; mode = null; pts.clear();
+  V.rec = rec; V.sel = new Set(); V.group = null; V.crop = null; V.multi = false; V.edit = false; preview = null; mode = null; pts.clear();
   refresh(); resize();
   let c; try { c = JSON.parse(localStorage.getItem('rb.cam.' + rec.id)); } catch { /* vue par défaut */ }
   if (c && [c.x, c.y, c.z].every(Number.isFinite) && c.z > 0) V.cam = c; else fit();
@@ -135,7 +136,7 @@ function drawSelection() {
   if (h.rot) { g.beginPath(); g.moveTo(h.top.x, h.top.y); g.lineTo(h.rot.x, h.rot.y); g.strokeStyle = INK; g.stroke(); knob(h.rot, true); h.quad.forEach((p) => knob(p)); }
 }
 function handles() {
-  const s = selected(); if (!s.length || V.multi) return null; // mode sélection : ni poignées ni rotation
+  const s = selected(); if (!s.length || !V.edit) return null; // poignées et rotation : mode édition seulement
   const b = G.bbox(s);
   const q = (s.length === 1 ? G.corners(s[0]) : [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }]).map(toScreen);
   const top = { x: (q[0].x + q[1].x) / 2, y: (q[0].y + q[1].y) / 2 }, c = { x: (q[0].x + q[2].x) / 2, y: (q[0].y + q[2].y) / 2 };

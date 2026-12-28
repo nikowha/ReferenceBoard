@@ -87,12 +87,17 @@ function bar() {
 const fitView = () => { const s = W.selected(); W.fit(s.length ? s : undefined); };
 
 // Mode sélection : bouton toujours visible sur le board.
-const setPick = (v) => { if (V.crop) W.endCrop(true); V.multi = v; V.op = 'add'; W.redraw(); picker(); };
+const setPick = (v) => { if (V.crop) W.endCrop(true); V.multi = v; V.edit = false; V.op = 'add'; W.redraw(); tools(true); };
+// Mode édition : hors de ce mode, une image ne peut qu'être déplacée.
+const setEdit = (v) => { if (V.crop) W.endCrop(true); V.edit = v; V.multi = false; W.redraw(); tools(true); };
 const setOp = (op) => { V.op = op; W.redraw(); picker(); };
 function picker() {
   const el = $('pick'), all = Object.keys(V.rec?.doc.items || {}), n = V.sel.size;
   el.hidden = !all.length || !!V.crop; el.classList.toggle('on', V.multi);
-  if (!V.multi) return el.replaceChildren(h('button', { title: 'Sélectionner plusieurs images (S)', onclick: () => setPick(true) }, icon('multi'), 'Sélectionner'));
+  el.classList.toggle('edit', V.edit);
+  if (V.edit) return el.replaceChildren(h('span', {}, n ? 'Mode édition' : 'Édition : touche une image'),
+    h('button', { class: 'end', title: 'Quitter le mode édition (E)', onclick: () => setEdit(false) }, 'Terminer'));
+  if (!V.multi) return el.replaceChildren(h('button', { title: 'Redimensionner, tourner, recadrer (E)', onclick: () => setEdit(true) }, icon('edit'), 'Éditer'), h('button', { title: 'Sélectionner plusieurs images (S)', onclick: () => setPick(true) }, icon('multi'), 'Sélectionner'));
   const op = (id, label, title) => h('button', { title, 'aria-pressed': String(V.op === id), onclick: () => setOp(id) }, label);
   el.replaceChildren(h('div', {}, h('span', { class: 'grow' }, n ? plural(n, 'sélectionnée') : 'Touche ou trace un cadre'),
     h('button', { onclick: () => W.select(n === all.length ? [] : all) }, n === all.length ? 'Aucune' : 'Tout'),
@@ -104,7 +109,7 @@ let sig = '';
 function tools(force) {
   picker();
   const s = V.rec ? W.selected() : [], t = $('tools');
-  const key = [V.crop?.id, V.group, s.length, s.some((i) => i.g), s.some((i) => i.rot)].join();
+  const key = [V.edit, V.crop?.id, V.group, s.length, s.some((i) => i.g), s.some((i) => i.rot)].join();
   if (key === sig && !force) return; sig = key;
   t.hidden = !s.length;
   const b = (n, label, title, fn) => h('button', { title, onclick: fn }, icon(n), label);
@@ -112,11 +117,11 @@ function tools(force) {
   t.replaceChildren(...[
     V.group ? b('group', 'Nom et couleur', 'Modifier le groupe', () => groupBox(V.group)) : b('group', 'Grouper', 'Grouper (G)', () => groupBox()),
     s.some((i) => i.g) && b('ungroup', V.group ? 'Dégrouper' : 'Sortir', V.group ? 'Retirer le cadre, garder les images' : 'Sortir du groupe', W.ungroup),
-    s.length === 1 && !V.group && b('crop', 'Recadrer', 'Recadrer (C)', () => W.startCrop(s[0].id)),
-    b('rotate', 'Tourner', 'Tourner de 90° (R)', () => W.rotate90()),
-    s.some((i) => i.rot) && b('level', 'Redresser', 'Remettre droit', W.straighten),
-    b('flip', 'Miroir', 'Miroir horizontal (H)', W.mirror),
-    s.length > 1 && b('grid', 'Ranger', 'Ranger en lignes (L)', W.arrange),
+    V.edit && s.length === 1 && !V.group && b('crop', 'Recadrer', 'Recadrer (C)', () => W.startCrop(s[0].id)),
+    V.edit && b('rotate', 'Tourner', 'Tourner de 90° (R)', () => W.rotate90()),
+    V.edit && s.some((i) => i.rot) && b('level', 'Redresser', 'Remettre droit', W.straighten),
+    V.edit && b('flip', 'Miroir', 'Miroir horizontal (H)', W.mirror),
+    V.edit && s.length > 1 && b('grid', 'Ranger', 'Ranger en lignes (L)', W.arrange),
     b('front', 'Devant', 'Premier plan', () => W.raise(true)), b('behind', 'Derrière', 'Arrière-plan', () => W.raise(false)),
     b('copy', 'Dupliquer', `Dupliquer (${mod}D)`, W.duplicate), b('trash', 'Supprimer', 'Supprimer (Suppr)', W.removeSelection),
   ].filter(Boolean));
@@ -257,6 +262,7 @@ document.addEventListener('drop', (e) => {
   else toast('Ce site ne transmet pas l’image. Fais « Copier l’image », puis colle-la ici.');
 });
 
+const editing = (f) => () => (V.edit ? f() : V.sel.size && toast('Passe en mode édition pour modifier l’image.', () => setEdit(true), 'Éditer'));
 // ---- clavier -------------------------------------------------------------------------------------------------
 document.addEventListener('keydown', (e) => {
   if (!V.rec || $('dlg').open || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
@@ -264,8 +270,8 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && e.target.tagName !== 'BUTTON') f = () => W.setSpace(true);
   else if (V.crop) f = { escape: () => W.endCrop(false), enter: () => W.endCrop(true) }[k];
   else if (m) f = { z: () => S.undo(V.rec, e.shiftKey), y: () => S.undo(V.rec, true), a: () => W.select(Object.keys(V.rec.doc.items)), d: W.duplicate, 0: () => W.fit() }[k];
-  else f = { delete: W.removeSelection, backspace: W.removeSelection, escape: () => (V.multi ? setPick(false) : W.select([])), s: () => setPick(!V.multi), f: fitView, r: () => W.rotate90(e.shiftKey ? -1 : 1), h: W.mirror, l: W.arrange,
-    c: () => W.selected().length === 1 && W.startCrop(W.selected()[0].id), g: () => W.selected().length && groupBox(V.group) }[k];
+  else f = { delete: W.removeSelection, backspace: W.removeSelection, escape: () => (V.multi ? setPick(false) : V.edit && !V.sel.size ? setEdit(false) : W.select([])), e: () => setEdit(!V.edit), s: () => setPick(!V.multi), f: fitView, r: editing(() => W.rotate90(e.shiftKey ? -1 : 1)), h: editing(W.mirror), l: editing(W.arrange),
+    c: editing(() => W.selected().length === 1 && W.startCrop(W.selected()[0].id)), g: () => W.selected().length && groupBox(V.group) }[k];
   if (f) { e.preventDefault(); f(); }
 });
 document.addEventListener('keyup', (e) => { if (e.code === 'Space') W.setSpace(false); });
