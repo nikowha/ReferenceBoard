@@ -1,6 +1,6 @@
 """Essai complet dans Chromium avec un faux Dropbox partagé par deux « appareils ».
 Lancer : python3 tests/e2e.py  (pip install playwright pillow)"""
-import hashlib, http.server, io, json, os, re, threading, functools
+import hashlib, urllib.parse, http.server, io, json, os, re, threading, functools
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright
 
@@ -22,7 +22,7 @@ class Dropbox:
         meta = lambda p: {'.tag': 'file', 'name': p.split('/')[-1], 'rev': s.files[p][0]}
         if path == '/oauth2/token':
             assert 'code_verifier' in rq.post_data or 'refresh_token' in rq.post_data
-            return J({'access_token': 'A', 'expires_in': 14400, 'refresh_token': 'R', 'account_id': s.account})
+            return J({'access_token': 'A', 'expires_in': 14400} if 'refresh_token=' in rq.post_data else {'access_token': 'A', 'expires_in': 14400, 'refresh_token': 'R', 'account_id': s.account})
         assert rq.headers['authorization'] == 'Bearer A'
         if path == '/2/files/list_folder':
             d = rq.post_data_json['path'] + '/'
@@ -44,6 +44,45 @@ class Dropbox:
     def board(s): return json.loads(next(v[1] for k, v in s.files.items() if k.startswith('/boards/')))
 box = Dropbox()
 
+class Drive:
+    """Faux Google Drive : identifiants, doublons permis, liste en retard, accès expirable."""
+    def __init__(s): s.files, s.n, s.lag, s.valid, s.user = {}, 0, False, True, '42'
+    def meta(s, i): f = s.files[i]; return {'id': i, 'name': f['name'], 'md5Checksum': hashlib.md5(f['data']).hexdigest(), 'size': str(len(f['data'])), 'trashed': s.dead(i), 'createdTime': f'{f["n"]:09d}'}
+    def dead(s, i): f = s.files.get(i); return bool(f) and (f['trashed'] or any(s.dead(x) for x in f['up']))
+    def new(s, m, data):
+        s.n += 1; i = f'id{s.n}'; s.files[i] = {'name': m['name'], 'rb': m['appProperties']['rb'], 'data': data, 'trashed': False, 'n': s.n, 'up': m.get('parents', [])}; return i
+    def of(s, kind): return {f['name']: f['data'] for i, f in s.files.items() if f['rb'] == kind and not s.dead(i)}
+    def handle(s, route):
+        rq = route.request; cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'Location'}
+        if rq.method == 'OPTIONS': return route.fulfill(status=200, headers=cors)
+        J = lambda o, st=200, **h: route.fulfill(status=st, headers={**cors, **h}, content_type='application/json', body=json.dumps(o))
+        u = urllib.parse.urlparse(rq.url); q = dict(urllib.parse.parse_qsl(u.query)); p = u.path
+        if not s.valid or rq.headers.get('authorization') != 'Bearer GT': return J({'error': {'errors': [{'reason': 'authError'}]}}, 401)
+        if p == '/drive/v3/about': return J({'user': {'emailAddress': 'a@b.c', 'permissionId': s.user}})
+        if p == '/drive/v3/files' and rq.method == 'GET':
+            kind = re.search(r"value='([^']+)'", q['q'])[1]; nm = re.search(r" name='([^']+)'", q['q'])
+            l = [i for i, f in sorted(s.files.items(), key=lambda x: x[1]['n']) if f['rb'] == kind and not s.dead(i) and (not nm or f['name'] == nm[1])]
+            if s.lag: l = [i for i in l if kind != 'boards']
+            return J({'files': [s.meta(i) for i in l]})
+        if p == '/drive/v3/files': return J({'id': s.new(rq.post_data_json, b'')})
+        if p == '/upload/drive/v3/files' and rq.method == 'POST':
+            if q['uploadType'] == 'resumable':
+                s.pend = rq.post_data_json; return J({}, Location='https://www.googleapis.com/upload/drive/v3/files?upload_id=x')
+            cut = b'--' + rq.headers['content-type'].split('boundary=')[1].encode(); a = rq.post_data_buffer.split(cut)
+            part = lambda x: x.split(b'\r\n\r\n', 1)[1][:-2]
+            return J(s.meta(s.new(json.loads(part(a[1])), part(a[2]))))
+        if p == '/upload/drive/v3/files' and rq.method == 'PUT': return J(s.meta(s.new(s.pend, rq.post_data_buffer)))
+        i = p.split('/')[-1]
+        if i not in s.files: return J({'error': {'errors': [{'reason': 'notFound'}]}}, 404)
+        if p.startswith('/upload'): s.files[i]['data'] = rq.post_data_buffer; return J(s.meta(i))
+        if rq.method == 'PATCH': s.files[i]['trashed'] = rq.post_data_json['trashed']; return J({'id': i})
+        if q.get('alt') == 'media': return route.fulfill(status=200, headers=cors, body=s.files[i]['data'])
+        return J(s.meta(i))
+    def login(s, route):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(route.request.url).query)); assert q['scope'].endswith('/drive.file') and q['response_type'] == 'token'
+        s.valid = True; route.fulfill(status=302, headers={'location': f"{q['redirect_uri']}#state={q['state']}&access_token=GT&token_type=Bearer&expires_in=3599&scope={q['scope']}"})
+gd = Drive()
+
 def pic(name, w, h, c):
     im = Image.new('RGB', (w, h), c); d = ImageDraw.Draw(im)
     for k in range(12): d.ellipse([w*k/12, h*(k % 5)/6, w*k/12+w/7, h*(k % 5)/6+w/7], fill=tuple(min(255, x+15*k) for x in c))
@@ -52,10 +91,11 @@ def pic(name, w, h, c):
 PICS = [pic('roche_1.jpg', 3000, 2000, (70, 60, 55)), pic('roche_2.jpg', 1600, 2400, (90, 80, 70)), pic('ciel_1.jpg', 2400, 1200, (60, 100, 160)), pic('ciel_2.jpg', 1500, 1500, (90, 130, 180)), pic('mousse.jpg', 1200, 900, (60, 110, 60))]
 
 errors = []
-def device(b, **o):
+def device(b, fresh=False, **o):
     c = b.new_context(service_workers='block', locale='fr-FR', **{'viewport': {'width': 1280, 'height': 800}, **o})
     c.route(re.compile(r'https://(api|content)\.dropboxapi\.com/'), box.handle)
-    c.add_init_script("if(!localStorage['rb.refresh']){localStorage['rb.refresh']='R';localStorage['rb.appKey']='abcdefghijkl123'}")
+    c.route(re.compile(r'https://www\.googleapis\.com/'), gd.handle); c.route(re.compile(r'https://accounts\.google\.com/'), gd.login)
+    c.add_init_script('' if fresh else "if(!localStorage['rb.refresh']&&!localStorage['rb.cloud']){localStorage['rb.refresh']='R';localStorage['rb.appKey']='abcdefghijkl123'}")
     p = c.new_page(); p.on('pageerror', lambda e: errors.append(str(e)))
     p.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'Failed to load' not in m.text else None)
     p.goto(URL); p.wait_for_selector('#home:not([hidden])'); return c, p
@@ -192,6 +232,47 @@ with sync_playwright() as pw:
     js(T, "const r=await S.createBoard('Bref');const p=Y.sync();await S.deleteBoard(r);await p"); sync(T); sync(T)
     assert sum(k.startswith('/boards') for k in box.files) == 1 and js(T, "return S.recs.size") == 1; ok('board supprimé pendant son premier envoi : ne revient pas')
     ct.close()
+
+    # ---- Google Drive : passage depuis Dropbox, HD absentes de l'appareil comprises
+    box.files.clear(); box.account = 'compte1'
+    BIG = pic('grande.png', 1800, 1400, (120, 90, 60)); im = Image.effect_noise((1900, 1500), 90).convert('RGB'); bb = io.BytesIO(); im.save(bb, 'PNG'); BIG = {'name': 'grande.png', 'mimeType': 'image/png', 'buffer': bb.getvalue()}; assert len(BIG['buffer']) > 4e6
+    c0, D0 = device(b); js(D0, "location.hash='#/b/'+(await S.createBoard('Migr')).id"); D0.wait_for_selector('#editor:not([hidden])')
+    D0.set_input_files('#files', PICS[:2] + [BIG]); until(D0, "Object.keys(W.V.rec.doc.items).length==3"); sync(D0); c0.close()
+    c1, G1 = device(b); sync(G1); assert js(G1, "return (await D.keys('hd')).length") == 0
+    js(G1, "(await import('./js/gdrive.js')).setKey('1-a.apps.googleusercontent.com')")
+    G1.click('#settings'); G1.click('text=Passer à Google Drive'); G1.click('#dlg >> text=Continuer'); G1.click('#dlg >> text=Se connecter à Google Drive', timeout=20000)
+    G1.wait_for_selector('text=Google Drive connecté'); assert 'access_token' not in G1.url; sync(G1)
+    assert len(gd.of('images')) == 3 and len(gd.of('thumbs')) == 3 and len(gd.of('boards')) == 1 and len(box.files) == 7, {k: len(gd.of(k)) for k in ('images', 'thumbs', 'boards')}
+    assert BIG['buffer'] in gd.of('images').values(); ok('passage de Dropbox à Google Drive : tout est transféré, Dropbox intact')
+    # second appareil vierge
+    c2, G2 = device(b, fresh=True); js(G2, "(await import('./js/gdrive.js')).setKey('1-a.apps.googleusercontent.com')"); G2.click('text=Connecter un cloud'); G2.click('#dlg >> text=Google Drive'); G2.click('#dlg >> text=Se connecter à Google Drive')
+    G2.wait_for_selector('.card'); sync(G2); G2.click('.card .open'); until(G2, "(await D.keys('thumbs')).length==3"); G1.click('.card .open'); G1.wait_for_timeout(400); ok('second appareil : board et miniatures reçus de Google Drive')
+    # écritures concurrentes : la seconde écrase la première sur Drive, puis tout se répare
+    move = lambda p, k: js(p, f"const i=Object.values(W.V.rec.doc.items).find(i=>i.a.name=='{k}');S.apply(W.V.rec,[['items',i.id,{{...i,x:i.x+777}}]]);return i.x+777")
+    xa = move(G1, 'roche_1.jpg'); before = dict(gd.of('boards')); sync(G1); bid = next(i for i, f in gd.files.items() if f['rb'] == 'boards'); xb = move(G2, 'roche_2.jpg')
+    lone = js(G2, "return JSON.stringify(W.V.rec.doc)"); sync(G2); gd.files[bid]['data'] = lone.encode(); sync(G1); sync(G2); sync(G1)
+    for p in (G1, G2): d = {i['a']['name']: i['x'] for i in items(p)}; assert abs(d['roche_1.jpg']-xa) < 1e-6 and abs(d['roche_2.jpg']-xb) < 1e-6, d
+    ok('écritures simultanées sur Drive : rien de perdu')
+    gd.lag = True; sync(G1); assert js(G1, "return S.recs.size") == 1; gd.lag = False; sync(G1); assert len(gd.of('boards')) == 1; ok('liste Drive en retard : le board n’est pas pris pour supprimé')
+    # accès expiré : on continue, puis on se reconnecte
+    gd.valid = False; xa = move(G1, 'roche_1.jpg'); js(G1, "await Y.sync();await Y.sync()"); assert js(G1, "return Y.status.state") == 'auth' and len(items(G1)) == 3
+    G1.wait_for_timeout(400); G1.screenshot(path=OUT+'/reconnexion.png'); G1.click('#bar >> text=Reconnecter Google Drive'); G1.wait_for_selector('text=Google Drive connecté'); G1.wait_for_selector('#editor:not([hidden])'); sync(G1)
+    d = json.loads(next(iter(gd.of('boards').values()))); assert any(abs(i['x']-xa) < 1e-6 for i in d['items'].values()); ok('accès expiré : modifications gardées, puis envoyées à la reconnexion')
+    # retour ouvert hors de l'app : code à recopier, sans connexion automatique
+    c3, G3 = device(b, fresh=True); G3.goto(URL + '#state=g.inconnu&access_token=GT&expires_in=3599'); G3.reload(); G3.goto('about:blank'); G3.goto(URL + '#state=g.inconnu&access_token=GT&expires_in=3599'); G3.wait_for_selector('text=Code de connexion'); code = G3.input_value('#dlg input'); assert code.startswith('GT~') and not js(G3, "return localStorage['rb.gLinked']") and 'access_token' not in G3.url; c3.close()
+    js(G2, "(await import('./js/gdrive.js')).lapse()"); js(G2, f"await (await import('./js/cloud.js')).finish('gdrive','{code}')"); sync(G2); ok('connexion par code')
+    # autre compte Google par erreur : rien n'y part sans accord
+    n0 = len(gd.files); js(G2, "(await import('./js/gdrive.js')).lapse()"); gd.user = '99'
+    G2.evaluate("import('./js/gdrive.js').then(m=>m.authUrl(false)).then(u=>location.href=u)"); G2.wait_for_selector('text=Compte différent'); t = G2.inner_text('#dlg'); assert 'ne sont pas' in t, t
+    G2.wait_for_timeout(500); G2.click('#dlg >> text=Annuler'); G2.wait_for_timeout(500); assert len(gd.files) == n0 and js(G2, "return S.recs.size") == 1 and js(G2, "return Y.status.state") == 'local'
+    gd.user = '42'; G2.evaluate("import('./js/gdrive.js').then(m=>m.authUrl(false)).then(u=>location.href=u)"); G2.wait_for_selector('text=Google Drive connecté'); sync(G2); assert len(gd.files) == n0 and len(gd.of('boards')) == 1; ok('mauvais compte Google : refusé sans rien copier ni perdre')
+    # dossier jeté dans Drive pendant que l'app est ouverte
+    for f in gd.files.values(): f['trashed'] |= f['rb'] == 'dossier-racine'
+    G1.set_input_files('#files', PICS[4:]); until(G1, "Object.keys(W.V.rec.doc.items).length==4"); sync(G1); assert len(gd.of('images')) == 1 and len(gd.of('boards')) == 1, gd.of('images').keys()
+    bid = next(i for i, f in gd.files.items() if f['rb'] == 'boards' and not gd.dead(i)); ok('dossier jeté dans Drive : recréé, rien n’est envoyé à la corbeille'); sync(G2)
+    # suppression : corbeille Drive, puis disparition ailleurs
+    G1.click("#bar [title='Tous les boards']"); G1.click('.card .more'); G1.click('#dlg >> text=Supprimer…'); G1.click('#dlg .btn.main'); sync(G1); assert not gd.of('boards') and gd.files[bid]['trashed']; sync(G2); assert js(G2, "return S.recs.size") == 0; ok('suppression via Google Drive')
+    c1.close(); c2.close()
 
     # ---- l'interface ne zoome pas (viewport neutralisé : iOS ignore user-scalable=no)
     cz, Z = device(b, viewport={'width': 820, 'height': 1180}, has_touch=True, is_mobile=True)

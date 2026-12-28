@@ -1,29 +1,20 @@
 // Client Dropbox minimal : OAuth PKCE (sans secret ni serveur) et fichiers.
 // L'app n'a accès qu'à son propre dossier : Applications/<nom de l'app>/
 import { DROPBOX_APP_KEY } from './config.js';
+import { ls, lsSet, AuthError, ConflictError, NotFoundError, redirectUri, b64, random, wait } from './cloudbase.js';
 
 const API = 'https://api.dropboxapi.com', CONTENT = 'https://content.dropboxapi.com';
-const ls = (k) => { try { return localStorage.getItem('rb.' + k); } catch { return null; } };
-const lsSet = (k, v) => { try { v == null ? localStorage.removeItem('rb.' + k) : localStorage.setItem('rb.' + k, v); } catch { /* stockage bloqué */ } };
-
-export class AuthError extends Error {}
-export class ConflictError extends Error {}
-export class NotFoundError extends Error {}
-
-let switched = false, pendingAccount = null;
-/** Vrai si la connexion vient d'aboutir sur un autre compte que le précédent. */
-export const accountSwitched = () => switched;
-export const accountAdopted = () => { lsSet('account', pendingAccount); switched = false; };
 let access = null, accessUntil = 0, refreshing = null;
 
 export const appKey = () => ls('appKey') || DROPBOX_APP_KEY;
 export const builtinKey = () => !!DROPBOX_APP_KEY;
-export const setAppKey = (k) => lsSet('appKey', k || null);
-export const connected = () => !!ls('refresh');
-export const redirectUri = () => location.origin + location.pathname.replace(/index\.html$/, '');
-
-const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const random = (n) => b64(crypto.getRandomValues(new Uint8Array(n)));
+export const setKey = (k) => lsSet('appKey', k || null);
+export const validKey = (k) => /^[a-z0-9]{10,40}$/i.test(k);
+export const name = 'Dropbox';
+export const linked = () => !!ls('refresh');
+export const usable = linked;
+/** Les listes de Dropbox sont à jour : un fichier absent est bien supprimé. */
+export const alive = async () => false;
 
 /** Adresse de connexion. manual : Dropbox affiche un code à recopier (secours iPad). */
 export async function authUrl(manual) {
@@ -46,7 +37,7 @@ async function token(params) {
   }
   access = j.access_token; accessUntil = Date.now() + (j.expires_in - 120) * 1000;
   if (j.refresh_token) lsSet('refresh', j.refresh_token);
-  if (j.account_id) { switched = !!ls('account') && ls('account') !== j.account_id; if (!switched) lsSet('account', j.account_id); else pendingAccount = j.account_id; }
+  if (j.account_id && params.grant_type === 'authorization_code') lsSet('pending', j.account_id);
 }
 
 export async function finish(code, manual) {
@@ -56,16 +47,16 @@ export async function finish(code, manual) {
   lsSet('verifier', null); lsSet('state', null);
 }
 
-/** À appeler au démarrage : traite le retour de Dropbox (?code=…). */
+/** À appeler au démarrage : traite le retour de Dropbox (?code=…). null : rien à traiter. */
 export async function handleRedirect() {
   const q = new URLSearchParams(location.search);
-  if (!q.has('code') && !q.has('error')) return false;
+  if (!q.has('code') && !q.has('error')) return null;
   const expected = ls('state'), hash = ls('hash') || '';
   history.replaceState(null, '', location.pathname + hash);
   if (q.has('error')) throw new AuthError('Connexion annulée');
   if (!expected || q.get('state') !== expected) throw new AuthError('Retour de connexion inattendu, relance la connexion');
   await finish(q.get('code'), false);
-  return true;
+  return { done: true };
 }
 
 export async function disconnect() {
@@ -73,6 +64,7 @@ export async function disconnect() {
   forget();
 }
 export function forget() { lsSet('refresh', null); access = null; accessUntil = 0; }
+export const lapse = forget;
 
 async function bearer() {
   if (access && Date.now() < accessUntil) return access;
@@ -91,7 +83,7 @@ async function call(url, headers, body, tries = 0) {
     throw new AuthError('Session Dropbox expirée');
   }
   if ((r.status === 429 || r.status >= 500) && tries < 4) {
-    await new Promise((ok) => setTimeout(ok, (Number(r.headers.get('Retry-After')) || 2 ** tries) * 1000));
+    await wait((Number(r.headers.get('Retry-After')) || 2 ** tries) * 1000);
     return call(url, headers, body, tries + 1);
   }
   const text = await r.text();

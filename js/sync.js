@@ -1,12 +1,26 @@
-// Synchronisation avec Dropbox et mode hors ligne.
+// Synchronisation avec le cloud et mode hors ligne.
 import * as db from './db.js';
 import * as M from './model.js';
-import * as dbx from './dropbox.js';
+import * as cloud from './cloud.js';
 import * as S from './store.js';
 
-/** Adopte le compte Dropbox qui vient d'être connecté. */
+/** Rattache les boards au compte qui vient d'être connecté, avant toute synchro. */
 export async function adopt() {
-  if (dbx.accountSwitched()) { await S.rebase(); dbx.accountAdopted(); }
+  const a = cloud.newAccount(); if (!a) return;
+  if (a.switched) await S.rebase();
+  cloud.accountAdopted(); S.holdHd(false);
+}
+let blocked = false;
+/** Change de compte sans qu'une synchro en cours ne mélange l'ancien et le nouveau. */
+export async function exclusive(fn) {
+  blocked = true;
+  try { while (running) await running; return await fn(); } finally { blocked = false; }
+}
+/** Images HD citées par un board et absentes de cet appareil. */
+export async function absent() {
+  const all = new Map();
+  for (const rec of S.recs.values()) for (const a of (await missing(rec)).list) all.set(a.h, a);
+  return [...all.values()];
 }
 export const status = { state: 'idle', message: '', uploads: 0 };
 const set = (state, message = '') => { status.state = state; status.message = message; S.emit('status'); };
@@ -16,10 +30,12 @@ let running = null, again = false, timer;
 export const schedule = (ms = 2500) => { clearTimeout(timer); timer = setTimeout(() => sync(), ms); };
 
 export function sync() {
-  if (!S.owned()) return Promise.resolve();
+  // Un compte tout juste connecté attend d'être accepté (adopt) avant toute synchro.
+  if (!S.owned() || blocked || cloud.newAccount()) return Promise.resolve();
   if (running) { again = true; return running; }
-  if (!dbx.connected()) { set('local'); return Promise.resolve(); }
+  if (!cloud.connected()) { set('local'); return Promise.resolve(); }
   if (!navigator.onLine) { set('offline'); return Promise.resolve(); }
+  if (!cloud.usable()) { lapsed(); return Promise.resolve(); }
   return running = (async () => {
     try {
       set('syncing'); await pass(); set('ok');
@@ -30,32 +46,35 @@ export function sync() {
     }
   })();
 }
+/** fetch sans réseau lève un TypeError, comme un vrai bug : on lit le message pour ne pas confondre. */
+const noNetwork = (e) => !navigator.onLine || (e instanceof TypeError && /fetch|load failed|network|connection/i.test(e.message));
+const lapsed = () => set('auth', `Accès à ${cloud.name()} expiré : reconnecte-toi. Tes modifications sont gardées ici.`);
 function report(e) {
-  if (e instanceof dbx.AuthError) { dbx.forget(); set('auth', 'Reconnecte Dropbox dans Réglages'); }
-  else if (e instanceof TypeError || !navigator.onLine) set('offline'); // fetch sans réseau
+  if (e instanceof cloud.AuthError) { cloud.lapse(); lapsed(); }
+  else if (noNetwork(e)) set('offline');
   else { console.error(e); set('error', e.message); schedule(30000); }
 }
 
 async function pass() {
   for (const k of await db.keys('kv')) if (String(k).startsWith('del:')) {
-    await dbx.remove(path(k.slice(4))); await db.del('kv', k);
+    await cloud.remove(path(k.slice(4))); await db.del('kv', k);
   }
   // Les images partent avant les boards : aucun appareil ne voit une image sans fichier.
   const queue = await db.all('queue'); status.uploads = queue.length; S.emit('status');
   await pool(queue, 3, async (q) => {
     const [t, f] = await Promise.all([db.getFile('thumbs', q.h), db.getFile('hd', q.h)]);
-    if (f) await dbx.upload(S.hdPath(q), f);
-    if (t) await dbx.upload(S.thumbPath(q), t);
+    if (f) await cloud.upload(S.hdPath(q), f);
+    if (t) await cloud.upload(S.thumbPath(q), t);
     await db.del('queue', q.h); status.uploads--; S.emit('status');
   });
   const remote = new Map();
-  for (const e of await dbx.list('/boards')) {
+  for (const e of await cloud.list('/boards')) {
     const m = /^([0-9a-f]{16})\.json$/.exec(e.name); if (m) remote.set(m[1], e.rev);
   }
   let bad = null;
   for (const id of new Set([...S.recs.keys(), ...remote.keys()])) {
     try { await syncBoard(id, remote.get(id)); } catch (e) {
-      if (e instanceof dbx.AuthError || e instanceof TypeError) throw e;
+      if (e instanceof cloud.AuthError || noNetwork(e)) throw e;
       bad = e; // un board en échec ne bloque pas les autres
     }
   }
@@ -63,8 +82,8 @@ async function pass() {
 }
 
 async function fetchDoc(id, rev) {
-  let d; try { d = JSON.parse(await (await dbx.download('rev:' + rev)).text()); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
-  if (!M.validBoard(d, id)) throw new Error('Fichier de board illisible dans Dropbox : ' + id);
+  let d; try { d = JSON.parse(await (await cloud.download('rev:' + rev)).text()); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  if (!M.validBoard(d, id)) throw new Error('Fichier de board illisible dans le cloud : ' + id);
   return d;
 }
 
@@ -77,6 +96,7 @@ async function syncBoard(id, rev, tries = 0) {
     S.recs.set(id, rec); await S.saveNow(rec); M.observe(doc); S.emit('boards'); return;
   }
   if (!rev && rec.rev && !rec.dirty) { // supprimé depuis un autre appareil
+    if (await cloud.alive(rec.rev)) return;
     if (!rec.offline) return S.dropLocal(id);
     if (!rec.gone) { rec.gone = true; await S.saveNow(rec); S.emit('doc', rec); }
     return;
@@ -85,16 +105,17 @@ async function syncBoard(id, rev, tries = 0) {
 
   const sent = rec.dirty;
   // rev inchangée sur un board en ligne : le cloud est déjà contenu dans la copie locale.
-  const cloud = rev && (rec.offline || rec.rev !== rev) ? await fetchDoc(id, rev) : null;
-  const merged = cloud ? M.merge(rec.doc, cloud) : rec.doc;
-  if (!cloud || M.canon(merged) !== M.canon(cloud)) {
+  const theirs = rev && (rec.offline || rec.rev !== rev) ? await fetchDoc(id, rev) : null;
+  const merged = theirs ? M.merge(rec.doc, theirs) : rec.doc;
+  if (!theirs || M.canon(merged) !== M.canon(theirs)) {
     // Image importée pendant cette passe : le board attend que son fichier soit parti.
     const queued = new Set(await db.keys('queue'));
     if ([...M.hashes(merged)].some((h) => queued.has(h))) { again = true; return; }
-    try { rev = (await dbx.upload(path(id), JSON.stringify(merged), rev ?? null)).rev; } catch (e) {
-      if (!(e instanceof dbx.ConflictError) || tries > 4) throw e;
-      const now = (await dbx.list('/boards')).find((x) => x.name === id + '.json');
-      return syncBoard(id, now?.rev, tries + 1);
+    try { rev = (await cloud.upload(path(id), JSON.stringify(merged), rev ?? null)).rev; } catch (e) {
+      if (!(e instanceof cloud.ConflictError) || tries > 4) throw e;
+      const now = e.rev !== undefined ? e.rev : (await cloud.list('/boards')).find((x) => x.name === id + '.json')?.rev;
+      if (now === null) rec.rev = null; // supprimé ailleurs, mais modifié ici : on le recrée
+      return syncBoard(id, now ?? undefined, tries + 1);
     }
   }
   if (!S.recs.has(id)) return;
@@ -144,7 +165,7 @@ async function download(rec, p) {
     const m = await missing(rec);
     p.done = m.total - m.list.length; p.total = m.total; S.emit('download', rec);
     navigator.storage?.persist?.().catch(() => {});
-    if (m.list.length && !(dbx.connected() && navigator.onLine)) throw new TypeError();
+    if (m.list.length && !(cloud.usable() && navigator.onLine)) throw new TypeError();
     const { quota = Infinity, usage = 0 } = await navigator.storage?.estimate?.() ?? {};
     if (m.bytes > quota - usage) throw new Error('Pas assez de place sur cet appareil');
     await pool(m.list, 3, async (a) => {
@@ -155,7 +176,7 @@ async function download(rec, p) {
   } catch (e) {
     p.error = e instanceof TypeError ? 'Connexion interrompue, le téléchargement reprendra'
       : e?.name === 'QuotaExceededError' ? 'Stockage de l’appareil plein'
-      : e instanceof dbx.NotFoundError ? 'Une image manque dans Dropbox' : e.message;
+      : e instanceof cloud.NotFoundError ? 'Une image manque dans le cloud' : e.message;
   }
   p.busy = false; S.emit('download', rec);
   if (p.again && rec.offline && S.recs.has(rec.id) && downloads.get(rec.id) === p) return fetchAll(rec);
@@ -169,16 +190,30 @@ export function resumeDownloads() {
  *  full = true  : copie identique au cloud, suppressions et déplacements compris.
  *  Les modifications locales pas encore envoyées sont conservées dans les deux cas. */
 export async function updateOffline(rec, full) {
-  if (!dbx.connected() || !navigator.onLine) throw new Error('Connexion au cloud nécessaire');
+  if (!cloud.usable() || !navigator.onLine) throw new Error('Connexion au cloud nécessaire');
   await (running || null); await sync();
-  if (['auth', 'error', 'offline'].includes(status.state)) throw new Error(status.message || 'Dropbox injoignable');
+  if (['auth', 'error', 'offline'].includes(status.state)) throw new Error(status.message || 'Cloud injoignable');
   if (rec.gone) return 'gone';
-  const cloud = await fetchDoc(rec.id, rec.rev);
-  const merged = M.merge(rec.doc, cloud);
+  const merged = M.merge(rec.doc, await fetchDoc(rec.id, rec.rev));
   S.setDoc(rec, full ? merged : M.addOnly(rec.doc, merged));
   rec.pending = M.diff(rec.doc, merged);
   await S.saveNow(rec); S.emit('doc', rec);
   await fetchAll(rec);
   if (full) await S.trimHd();
   return 'ok';
+}
+
+/** Avant de changer de cloud : tout ramener sur l'appareil, qui renverra tout au nouveau. */
+export async function gather(progress) {
+  S.holdHd(true);
+  for (const rec of [...S.recs.values()]) if (rec.offline && !rec.gone) await updateOffline(rec, true);
+  await sync(); await sync();
+  if (status.state !== 'ok') throw new Error(status.message || 'La synchro doit réussir avant de changer de cloud');
+  const all = await absent(), lost = []; let done = 0; progress(0, all.length);
+  await pool(all, 3, async (a) => {
+    try { if (!await S.hd(a) || !await S.thumb(a)) throw new Error('Téléchargement interrompu, réessaie'); }
+    catch (e) { if (!(e instanceof cloud.NotFoundError)) throw e; lost.push(a.name); }
+    progress(++done, all.length);
+  });
+  return lost; // déjà absentes de l'ancien cloud
 }

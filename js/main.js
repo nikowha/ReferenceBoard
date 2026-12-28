@@ -1,7 +1,7 @@
 // Point d'entrée : accueil, barre d'outils, dialogues, clavier, import.
 import * as S from './store.js';
 import * as Y from './sync.js';
-import * as dbx from './dropbox.js';
+import * as cloud from './cloud.js';
 import * as I from './images.js';
 import * as W from './view.js';
 import { $, h, icon, toast, dialog, confirmBox, askText, bytes, plural } from './ui.js';
@@ -24,7 +24,7 @@ function route() {
 
 // ---- accueil -------------------------------------------------------------------------------
 const statusText = () => ({
-  local: 'Sur cet appareil seulement', offline: 'Hors ligne', auth: 'Dropbox à reconnecter', error: 'Synchro en échec', ok: 'Synchronisé', idle: '',
+  local: 'Sur cet appareil seulement', offline: 'Hors ligne', auth: 'Reconnecter ' + cloud.name(), error: 'Synchro en échec', ok: 'Synchronisé', idle: '',
   syncing: Y.status.uploads ? `Envoi : ${plural(Y.status.uploads, 'image')}` : 'Synchro…',
 }[Y.status.state]);
 const offlineText = (rec) => {
@@ -47,10 +47,10 @@ function home() {
         h('small', {}, [plural(Object.keys(r.doc.items).length, 'image'), new Date(t).toLocaleDateString('fr'), offlineText(r)].filter(Boolean).join(' · '))),
       h('button', { class: 'more', 'aria-label': 'Options de ' + r.doc.name, onclick: () => boardMenu(r) }, '⋯'));
   }), ...(all.length ? [] : [h('p', { class: 'none' }, 'Aucun board pour l’instant. Crées-en un, puis dépose, colle ou choisis tes images.')]));
-  const n = $('notice'), k = !dbx.connected();
+  const n = $('notice'), k = !cloud.connected();
   n.hidden = !k;
-  if (k) n.replaceChildren(h('span', {}, 'Tes boards restent sur cet appareil tant qu’aucun cloud n’est connecté.'), h('button', { class: 'btn', onclick: settings }, 'Connecter Dropbox'));
-  const s = $('home-status'); s.textContent = statusText(); s.className = 'status' + (['auth', 'error'].includes(Y.status.state) ? ' warn' : '');
+  if (k) n.replaceChildren(h('span', {}, 'Tes boards restent sur cet appareil tant qu’aucun cloud n’est connecté.'), h('button', { class: 'btn', onclick: settings }, 'Connecter un cloud'));
+  const s = $('home-status'); s.textContent = statusText(); s.className = 'status' + (Y.status.state === 'auth' ? ' lost' : Y.status.state === 'error' ? ' warn' : '');
 }
 async function newBoard() {
   const name = await askText('Nouveau board', 'Nom', '', 'Créer');
@@ -62,18 +62,20 @@ const boardMenu = (r) => dialog(r.doc.name, (close) => h('div', { class: 'stack'
   h('button', { class: 'btn', onclick: () => { close(); offline(r); } }, 'Mode hors ligne…'),
   h('button', { class: 'btn', onclick: async () => {
     close();
-    if (await confirmBox('Supprimer « ' + r.doc.name + ' » ?', dbx.connected() ? 'Le board sera supprimé de Dropbox et des autres appareils. Les fichiers images restent dans ton dossier Dropbox.' : 'Ce board n’existe que sur cet appareil. Cette suppression est définitive.', 'Supprimer')) { await S.deleteBoard(r); home(); }
+    if (await confirmBox('Supprimer « ' + r.doc.name + ' » ?', cloud.connected() ? `Le board sera supprimé de ${cloud.name()} et des autres appareils. Les fichiers images restent dans le cloud.` : 'Ce board n’existe que sur cet appareil. Cette suppression est définitive.', 'Supprimer')) { await S.deleteBoard(r); home(); }
   } }, 'Supprimer…')));
 
 // ---- barre du board ---------------------------------------------------------------------------
 const tb = (name, label, title, fn, o = {}) => h('button', { title, 'aria-label': title, onclick: fn, disabled: o.disabled, 'aria-pressed': o.pressed }, icon(name), label && h('span', { class: 'l' }, label));
 function bar() {
   const r = V.rec; if (!r) return;
-  const st = statusText(), off = offlineText(r);
-  $('bar').replaceChildren(
+  const lost = Y.status.state === 'auth', off = offlineText(r);
+  const st = h('button', { class: 'status' + (lost ? ' lost' : Y.status.state === 'error' ? ' warn' : ''), title: Y.status.message || 'Cloud', onclick: lost && cloud.connected() ? reconnect : settings }, statusText() || 'Cloud');
+  $('bar').replaceChildren(...[
     tb('back', '', 'Tous les boards', () => go()),
     tb('side', 'Groupes', sideOpen() ? 'Replier la liste des groupes' : 'Afficher la liste des groupes', () => setSide(!sideOpen()), { pressed: String(sideOpen()) }),
     h('button', { class: 'name', title: 'Renommer', onclick: () => renameBoard(r) }, h('span', {}, r.doc.name)),
+    lost && st, // bien visible : la synchro est en pause
     tb('undo', '', `Annuler (${mod}Z)`, () => S.undo(r), { disabled: !S.canUndo(r) }),
     tb('redo', '', `Rétablir (${mod}${mac ? '⇧Z' : 'Y'})`, () => S.undo(r, true), { disabled: !S.canRedo(r) }),
     h('span', { class: 'grow' }),
@@ -81,7 +83,7 @@ function bar() {
     tb('paste', 'Coller', `Coller une image (${mod}V)`, paste),
     tb('fit', 'Tout voir', 'Cadrer la sélection ou tout le board (F)', fitView),
     h('button', { title: 'Mode hors ligne', onclick: () => offline(r) }, icon('offline'), h('span', {}, off || 'Hors ligne')),
-    h('button', { class: 'status' + (['auth', 'error'].includes(Y.status.state) ? ' warn' : ''), title: Y.status.message || 'Cloud', onclick: settings }, st || 'Cloud'));
+    !lost && st].filter(Boolean));
   side();
   const e = $('empty'); e.hidden = Object.keys(r.doc.items).length > 0;
   if (!e.hidden && !e.firstChild) e.append(h('p', {}, I.touchDevice ? 'Ajoute des images depuis tes photos ou tes fichiers, ou colle une image copiée.' : 'Dépose des images ici, colle-les, ou choisis des fichiers.'), h('button', { class: 'btn main', onclick: () => $('files').click() }, 'Ajouter des images'));
@@ -185,7 +187,7 @@ async function offline(rec) {
       try {
         const r = await Y.updateOffline(rec, full);
         if (r === 'gone') {
-          if (full && await confirmBox('Board supprimé du cloud', 'Supprimer aussi la copie de cet appareil ?', 'Supprimer la copie')) { await S.dropLocal(rec.id); go(); } else toast('Rien à ajouter : ce board n’existe plus dans Dropbox.');
+          if (full && await confirmBox('Board supprimé du cloud', 'Supprimer aussi la copie de cet appareil ?', 'Supprimer la copie')) { await S.dropLocal(rec.id); go(); } else toast('Rien à ajouter : ce board n’existe plus dans le cloud.');
         } else toast(full ? 'Copie identique au cloud.' : 'Nouveaux éléments ajoutés.');
       } catch (e) { fail(e); } paint();
     };
@@ -217,36 +219,82 @@ async function offline(rec) {
 
 // ---- réglages ------------------------------------------------------------------------------------------
 async function settings() {
-  const est = await navigator.storage?.estimate?.() || {}, kept = await navigator.storage?.persisted?.();
+  const est = await navigator.storage?.estimate?.() || {}, kept = await navigator.storage?.persisted?.(), on = cloud.connected();
   return dialog('Réglages', (close) => {
-    const out = [h('h3', {}, 'Dropbox')];
-    if (dbx.connected()) out.push(h('p', { class: 'strong' }, statusText() || 'Connecté'), Y.status.message && h('p', {}, Y.status.message),
-      h('div', { class: 'stack' }, h('button', { class: 'btn', onclick: () => { close(); I.retry(); Y.schedule(0); } }, 'Synchroniser maintenant'),
-        h('button', { class: 'btn', onclick: async () => { close(); await dbx.disconnect(); await Y.sync(); route(); } }, 'Déconnecter cet appareil')));
-    else {
-      const key = h('input', { type: 'text', value: dbx.appKey(), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 40 });
-      const need = () => { if (!/^[a-z0-9]{10,40}$/i.test(key.value.trim())) { toast('Colle d’abord la clé d’app Dropbox.'); key.focus(); return false; } dbx.setAppKey(key.value.trim()); return true; };
-      out.push(!dbx.builtinKey() && h('p', {}, 'Crée une app sur ', h('a', { href: 'https://www.dropbox.com/developers/apps', target: '_blank', rel: 'noopener' }, 'dropbox.com/developers/apps'), ' (accès « App folder »), puis colle sa clé « App key ». Adresse de redirection à y déclarer :'),
-        !dbx.builtinKey() && h('p', {}, h('code', {}, dbx.redirectUri())),
-        h('label', { hidden: dbx.builtinKey() }, 'Clé d’app (App key)', key),
-        h('div', { class: 'stack' },
-          h('button', { class: 'btn main', onclick: async () => { if (need()) { await S.flush(); location.href = await dbx.authUrl(false); } } }, 'Se connecter à Dropbox'),
-          h('button', { class: 'btn', onclick: () => { if (need()) { close(); codeBox(); } } }, 'Se connecter avec un code')));
-    }
+    const other = cloud.which() === 'gdrive' ? 'dropbox' : 'gdrive', out = [h('h3', {}, on ? cloud.name() : 'Cloud')];
+    if (on) out.push(h('p', { class: 'strong' }, statusText() || 'Connecté'), Y.status.message && h('p', {}, Y.status.message),
+      h('div', { class: 'stack' },
+        cloud.usable() ? h('button', { class: 'btn', onclick: () => { close(); I.retry(); Y.schedule(0); } }, 'Synchroniser maintenant') : h('button', { class: 'btn main', onclick: () => { close(); reconnect(); } }, 'Reconnecter ' + cloud.name()),
+        h('button', { class: 'btn', onclick: () => { close(); switchCloud(other); } }, 'Passer à ' + cloud.providers[other].name + '…'),
+        h('button', { class: 'btn', onclick: async () => { close(); await cloud.disconnect(); await Y.sync(); route(); } }, 'Déconnecter cet appareil')));
+    else out.push(h('p', {}, 'Choisis où garder tes boards et tes images. Utilise le même cloud sur tous tes appareils.'), h('div', { class: 'stack' },
+      h('button', { class: 'choice', onclick: () => { close(); connectBox('dropbox'); } }, h('b', {}, 'Dropbox'), h('span', {}, 'Une seule connexion par appareil, puis tout est automatique.')),
+      h('button', { class: 'choice', onclick: () => { close(); connectBox('gdrive'); } }, h('b', {}, 'Google Drive'), h('span', {}, 'À reconnecter environ toutes les heures d’utilisation.'))));
     out.push(h('h3', {}, 'Stockage de cet appareil'), h('p', {}, est.quota ? `${bytes(est.usage)} utilisés sur ${bytes(est.quota)} possibles. ` : '', kept ? 'Le stockage est protégé contre l’effacement automatique.' : 'Le navigateur peut effacer ces données s’il manque de place. Installer l’app réduit ce risque.'),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Fermer')));
     return out.filter(Boolean);
   });
 }
-async function codeBox() {
-  const url = await dbx.authUrl(true);
+const HELP = {
+  dropbox: { url: 'https://www.dropbox.com/developers/apps', site: 'dropbox.com/developers/apps', what: 'Crée une app avec l’accès « App folder », puis colle sa clé « App key ».', label: 'Clé d’app (App key)' },
+  gdrive: { url: 'https://console.cloud.google.com/auth/clients', site: 'console.cloud.google.com', what: 'Crée un client OAuth de type « Application Web », puis colle son « ID client ».', label: 'ID client Google' },
+};
+const leave = async (id) => { await S.flush(); location.href = await cloud.providers[id].authUrl(false); };
+const reconnect = () => leave(cloud.which()).catch(fail);
+function connectBox(id) {
+  const p = cloud.providers[id], t = HELP[id], built = p.builtinKey();
+  return dialog('Connecter ' + p.name, (close) => {
+    const key = h('input', { type: 'text', value: (id === 'gdrive' ? p.clientId() : p.appKey()), autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 120 });
+    const need = () => { const k = key.value.trim(); if (built) return true; if (!p.validKey(k)) { toast(`Colle d’abord : ${t.label}.`); key.focus(); return false; } p.setKey(k); return true; };
+    return [!built && h('p', {}, 'Va sur ', h('a', { href: t.url, target: '_blank', rel: 'noopener' }, t.site), '. ' + t.what + ' Adresse de redirection à y déclarer :'),
+      !built && h('p', {}, h('code', {}, cloud.redirectUri())),
+      h('label', { hidden: built }, t.label, key),
+      h('div', { class: 'stack' }, h('button', { class: 'btn main', onclick: () => { if (need()) leave(id).catch(fail); } }, 'Se connecter à ' + p.name),
+        h('button', { class: 'btn', onclick: () => { if (need()) { close(); codeBox(id).catch(fail); } } }, 'Se connecter avec un code')),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Annuler'))].filter(Boolean);
+  });
+}
+async function codeBox(id) {
+  const p = cloud.providers[id], url = await p.authUrl(true);
   return dialog('Connexion avec un code', (close) => {
     const code = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-    return [h('p', {}, '1. ', h('a', { href: url, target: '_blank', rel: 'noopener' }, 'Ouvre Dropbox et autorise l’app'), '. 2. Copie le code affiché et colle-le ici.'), h('label', {}, 'Code', code),
+    return [h('p', {}, '1. ', h('a', { href: url, target: '_blank', rel: 'noopener' }, `Ouvre ${p.name} et autorise l’app`), '. 2. Copie le code affiché et colle-le ici.'), h('label', {}, 'Code', code),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Annuler'), h('button', { class: 'btn main', onclick: async () => {
-        try { await dbx.finish(code.value, true); await Y.adopt(); close(); toast('Dropbox connecté.'); route(); await Y.sync(); Y.resumeDownloads(); } catch (e) { fail(e); }
+        try { const ok = await Y.exclusive(async () => { await cloud.finish(id, code.value); return acceptAccount(); }); if (ok) { $('dlg').close(); toast(p.name + ' connecté.'); } route(); I.retry(); await Y.sync(); Y.resumeDownloads(); } catch (e) { fail(e); }
       } }, 'Connecter'))];
   });
+}
+/** Compte différent du précédent : les boards d'ici y seront copiés, donc on demande d'abord. */
+async function acceptAccount() {
+  const a = cloud.newAccount();
+  if (a?.switched && !cloud.isPrepared() && [...S.recs.values()].some((r) => r.rev)) {
+    const n = (await Y.absent()).length;
+    if ((a.known || n) && !await confirmBox('Compte différent', `Tu es maintenant sur un autre compte (${cloud.name()}). Les boards de cet appareil y seront copiés.`
+      + (n ? ` Attention : ${plural(n, 'image HD n’est pas', 'images HD ne sont pas')} sur cet appareil et y manqueront. Pour tout transférer, annule, reviens à l’ancien compte et utilise « Passer à… » dans Réglages.` : ''), 'Copier ici')) { cloud.refuseAccount(); return false; }
+  }
+  await Y.adopt(); return true;
+}
+/** Retour de Google dans une autre fenêtre que l'app : le code passe par le presse-papiers. */
+const showCode = (code) => dialog('Code de connexion', (close) => {
+  const i = h('input', { type: 'text', value: code, readonly: true });
+  return [h('p', {}, 'Si tu viens de l’app installée, copie ce code et colle-le dans « Se connecter avec un code ». Il donne accès aux fichiers de l’app pendant une heure : ne l’envoie à personne.'), h('label', {}, 'Code', i),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => close() }, 'Fermer'), h('button', { class: 'btn main', onclick: async () => {
+      try { await navigator.clipboard.writeText(code); toast('Code copié. Reviens dans l’app.'); } catch { i.select(); toast('Copie le texte sélectionné.'); }
+    } }, 'Copier'))];
+});
+async function switchCloud(id) {
+  const p = cloud.providers[id], from = cloud.name();
+  if (!await confirmBox(`Passer à ${p.name} ?`, `L’app télécharge d’abord toutes tes images HD ici, puis les enverra vers ${p.name}. Les boards hors ligne sont mis à jour. Rien n’est supprimé de ${from}. Garde l’app ouverte pendant l’opération, puis fais le même changement sur tes autres appareils.`, 'Continuer')) return;
+  let ready = false, closed = false;
+  const box = h('p', { class: 'strong' }, 'Préparation…'), bar = h('progress', { max: 1, value: 0 });
+  dialog(`Passer à ${p.name}`, () => [box, bar]).then(() => { closed = !ready; });
+  try {
+    const lost = await Y.gather((n, all) => { if (closed) throw new Error('Changement de cloud annulé.'); box.textContent = all ? `Images récupérées : ${n} sur ${all}` : 'Tout est déjà sur cet appareil.'; bar.max = all || 1; bar.value = all ? n : 1; });
+    if (closed) throw new Error('Changement de cloud annulé.');
+    ready = true;
+    if (lost.length && !await confirmBox('Images introuvables', `${plural(lost.length, 'image manque', 'images manquent')} déjà dans ${from} : ${lost.slice(0, 3).join(', ')}${lost.length > 3 ? '…' : ''}. Continuer sans ?`, 'Continuer')) return S.holdHd(false);
+    cloud.prepared(id); connectBox(id);
+  } catch (e) { if (!closed) $('dlg').close(); S.holdHd(false); fail(e); }
 }
 
 // ---- import -----------------------------------------------------------------------------------------------
@@ -309,7 +357,7 @@ S.on('history', bar); S.on('boards', route); S.on('status', () => { bar(); home(
 S.on('download', () => { bar(); home(); }); S.on('editgroup', groupBox);
 S.on('edited', () => Y.schedule()); S.on('error', fail);
 window.addEventListener('hashchange', route);
-$('new').onclick = () => newBoard().catch(fail); $('settings').onclick = $('home-status').onclick = settings;
+$('new').onclick = () => newBoard().catch(fail); $('settings').onclick = settings; $('home-status').onclick = () => (Y.status.state === 'auth' && cloud.connected() ? reconnect() : settings());
 document.addEventListener('visibilitychange', () => { if (!S.owned()) return; if (document.hidden) { S.flush().catch(fail); if (Y.status.state !== 'local') Y.sync(); } else Y.schedule(0); });
 window.addEventListener('pagehide', () => S.flush().catch(() => {}));
 window.addEventListener('online', () => { I.retry(); Y.schedule(0); Y.resumeDownloads(); });
@@ -331,8 +379,9 @@ async function worker() {
 }
 async function boot() {
   S.claim(); await S.load();
-  let back = false; try { back = await dbx.handleRedirect(); await Y.adopt(); } catch (e) { fail(e); }
-  route(); window.rbReady?.(); if (back) toast('Dropbox connecté.');
+  let back = null; try { back = await cloud.handleRedirect(); } catch (e) { fail(e); }
+  route(); window.rbReady?.();
+  if (cloud.newAccount() && !await acceptAccount()) { back = null; route(); } if (back?.done) toast(cloud.name() + ' connecté.'); if (back?.code) showCode(back.code);
   worker().catch(console.warn);
   await Y.sync(); Y.resumeDownloads();
 }

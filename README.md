@@ -1,6 +1,6 @@
 # ReferenceBoard
 
-Board infini d'images de référence, dans l'esprit de PureRef. PWA pour Windows 11, Linux, Mac et iPad. Les images et les boards sont stockés dans **ton** Dropbox ; aucun serveur intermédiaire.
+Board infini d'images de référence, dans l'esprit de PureRef. PWA pour Windows 11, Linux, Mac et iPad. Les images et les boards sont stockés dans **ton** Dropbox ou **ton** Google Drive ; aucun serveur intermédiaire.
 
 ## Mise en route (une fois)
 
@@ -9,6 +9,11 @@ Board infini d'images de référence, dans l'esprit de PureRef. PWA pour Windows
    - Onglet *Permissions* : coche `files.content.read` et `files.content.write`, puis *Submit*.
    - Onglet *Settings* → *Redirect URIs* : ajoute l'adresse exacte affichée dans les Réglages de ReferenceBoard.
    - Copie la **App key**. L'*App secret* ne sert pas : ne le mets nulle part.
+   **Ou Google Drive** (accès à renouveler d'un toucher environ toutes les heures) :
+   - [console.cloud.google.com](https://console.cloud.google.com/projectcreate) : crée un projet, puis active [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+   - [Écran d'autorisation](https://console.cloud.google.com/auth/overview) : type *Externe*, puis *Audience → Publier l'application*. Sinon, ajoute ton adresse comme utilisateur test.
+   - [Clients](https://console.cloud.google.com/auth/clients) → *Application Web*. Origine JavaScript : `https://nikowha.github.io`. URI de redirection : `https://nikowha.github.io/ReferenceBoard/`.
+   - Copie l'**ID client**. Le *code secret* ne sert pas : ne le mets nulle part.
 3. **Connecter** : dans l'app, *Réglages* → colle la clé → *Se connecter à Dropbox*. Pour ne pas la recoller sur chaque appareil, écris-la dans `js/config.js` (elle est publique par nature), puis `npm run release`.
 4. **Installer** : Chrome ou Edge, icône d'installation dans la barre d'adresse ; Safari sur Mac, *Fichier → Ajouter au Dock* ; iPad, *Partager → Sur l'écran d'accueil*. Sur iPad, connecte Dropbox **après** l'installation. Si le retour de Dropbox échoue, utilise *Se connecter avec un code*.
 
@@ -34,6 +39,7 @@ Raccourcis : `S` mode sélection, `E` mode édition, `G` grouper ; en mode édit
   - *Ajouter les nouveautés* : rien n'est retiré ni déplacé sur l'appareil ;
   - *Tout resynchroniser* : copie identique au cloud, suppressions comprises.
 - **Conflits** : fusion image par image, la modification la plus récente gagne.
+- **Google Drive** : portée `drive.file`, l'app ne voit que les fichiers qu'elle a créés. Un seul cloud à la fois par appareil ; *Réglages → Passer à…* transfère tout.
 - **Authentification** : OAuth PKCE de Dropbox, sans secret. L'app ne voit que son dossier `Applications/<nom de l'app>`.
 
 ## Limites connues

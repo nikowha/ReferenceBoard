@@ -1,7 +1,7 @@
 // État local : boards en mémoire + IndexedDB, historique d'annulation, fichiers images.
 import * as db from './db.js';
 import * as M from './model.js';
-import * as dbx from './dropbox.js';
+import * as cloud from './cloud.js';
 
 export const bus = new EventTarget();
 export const emit = (type, detail) => bus.dispatchEvent(new CustomEvent(type, { detail }));
@@ -106,28 +106,30 @@ const once = (key, fn) => {
   if (!flying.has(key)) flying.set(key, fn().finally(() => flying.delete(key)));
   return flying.get(key);
 };
-const reachable = () => dbx.connected() && navigator.onLine;
+const reachable = () => cloud.usable() && navigator.onLine;
 /** Renvoie le fichier local, sinon le télécharge et le garde ; null si injoignable. */
 export const thumb = (a) => once('t' + a.h, async () => {
   const b = await db.getFile('thumbs', a.h);
   if (b || !reachable()) return b || null;
-  const n = new Blob([await dbx.download(thumbPath(a))], { type: MIME[a.t] });
+  const n = new Blob([await cloud.download(thumbPath(a))], { type: MIME[a.t] });
   await db.putThumb(a.h, n); return n;
 });
 export const hd = (a) => once('h' + a.h, async () => {
   const b = await db.getFile('hd', a.h);
   if (b || !reachable()) return b || null;
-  const n = new Blob([await dbx.download(hdPath(a))], { type: MIME[a.ext] });
-  if (a.size && n.size !== a.size) throw new Error('Image incomplète reçue de Dropbox');
-  try { await db.putHd(a.h, n); trimSoon(); } catch (e) { if (offlineHashes().has(a.h)) throw e; }
+  const n = new Blob([await cloud.download(hdPath(a))], { type: MIME[a.ext] });
+  if (a.size && n.size !== a.size) throw new Error('Image incomplète reçue du cloud');
+  try { await db.putHd(a.h, n); trimSoon(); } catch (e) { if (holding || offlineHashes().has(a.h)) throw e; }
   return n;
 });
 
-let trimTimer;
+let trimTimer, holding = false;
+/** Pendant un changement de cloud, aucune HD ne doit être libérée. */
+export const holdHd = (v) => { holding = v; };
 const trimSoon = () => { clearTimeout(trimTimer); trimTimer = setTimeout(() => trimHd().catch(() => {}), 5000); };
 /** Libère les HD les plus anciennes, jamais celles d'un board hors ligne ou à envoyer. */
 export async function trimHd(max = HD_CACHE) {
-  if (!dbx.connected()) return; // sans cloud, l'appareil est l'unique copie
+  if (holding || !cloud.connected()) return; // sans cloud, l'appareil est l'unique copie
   const keep = offlineHashes();
   await db.trim((metas, queued) => {
     let sum = 0;
@@ -136,11 +138,11 @@ export async function trimHd(max = HD_CACHE) {
   });
 }
 
-/** Autre compte Dropbox : son dossier ne connaît aucun board. Sans cela, ils
+/** Autre compte ou autre cloud : son dossier ne connaît aucun board. Sans cela, ils
  *  passeraient pour supprimés ailleurs et seraient effacés ici. On renvoie tout. */
 export async function rebase() {
   for (const k of await db.keys('kv')) if (String(k).startsWith('del:')) await db.del('kv', k);
-  const have = new Set(await db.keys('hd'));
+  const have = new Set([...await db.keys('hd'), ...await db.keys('thumbs')]);
   for (const rec of recs.values()) {
     for (const { a } of Object.values(rec.doc.items)) if (have.has(a.h)) await db.put('queue', { h: a.h, ext: a.ext, t: a.t }, a.h);
     Object.assign(rec, { rev: null, dirty: rec.dirty + 1, pending: null, gone: false }); await saveNow(rec);
