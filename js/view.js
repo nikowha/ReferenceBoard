@@ -329,6 +329,10 @@ document.addEventListener('gesturechange', (e) => {
   e.preventDefault(); if (I.touchDevice || !V.rec) return;
   const p = xy(e); zoomAt(p.x, p.y, e.scale / gs); gs = e.scale;
 });
+// L'interface ne zoome jamais, ni au pincement ni avec Ctrl + molette.
+document.addEventListener('gestureend', (e) => e.preventDefault());
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1 && e.cancelable) e.preventDefault(); }, { passive: false });
+document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 export const setSpace = (v) => { spaceDown = v; cv.style.cursor = v ? 'grab' : 'default'; };
 
 // ---- actions ------------------------------------------------------------------------------------------

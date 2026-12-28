@@ -178,6 +178,16 @@ with sync_playwright() as pw:
     assert sum(k.startswith('/boards') for k in box.files) == 1 and js(T, "return S.recs.size") == 1; ok('board supprimé pendant son premier envoi : ne revient pas')
     ct.close()
 
+    # ---- l'interface ne zoome pas (viewport neutralisé : iOS ignore user-scalable=no)
+    cz, Z = device(b, viewport={'width': 820, 'height': 1180}, has_touch=True, is_mobile=True)
+    cz.route(URL, lambda r: r.fulfill(content_type='text/html', body=open(ROOT+'/index.html').read().replace(', minimum-scale=1, maximum-scale=1, user-scalable=no', '')))
+    Z.reload(); Z.wait_for_selector('#home:not([hidden])'); zc = cz.new_cdp_session(Z); scale = lambda: Z.evaluate('visualViewport.scale')
+    def pinch(x, y): zc.send('Input.synthesizePinchGesture', {'x': x, 'y': y, 'scaleFactor': 2.5, 'gestureSourceType': 'touch'})
+    pinch(400, 700); assert scale() == 1, scale()
+    js(Z, "location.hash='#/b/'+(await S.createBoard('Zoom')).id"); Z.wait_for_selector('#editor:not([hidden])')
+    Z.set_input_files('#files', PICS[:2]); until(Z, "Object.keys(W.V.rec.doc.items).length==2"); Z.wait_for_timeout(500)
+    pinch(400, 24); assert scale() == 1, scale(); z0 = js(Z, "return W.V.cam.z"); pinch(400, 600); assert scale() == 1 and js(Z, "return W.V.cam.z") > z0 * 1.5; cz.close(); ok('le board zoome, l’interface jamais')
+
     # ---- navigateur ancien : fonctions récentes absentes
     co, O = device(b, viewport={'width': 1024, 'height': 1366}, has_touch=True)
     co.add_init_script("delete AbortSignal.timeout;delete Crypto.prototype.randomUUID;delete HTMLDialogElement.prototype.showModal;delete Navigator.prototype.locks;delete Navigator.prototype.storage;const c=window.createImageBitmap;window.createImageBitmap=(x,o)=>o?Promise.reject(new TypeError()):c(x)")
