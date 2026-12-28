@@ -163,9 +163,10 @@ with sync_playwright() as pw:
     T.touchscreen.tap(*at(T, 'roche_1.jpg')); T.touchscreen.tap(*at(T, 'mousse.jpg')); assert n() == 2
     T.screenshot(path=OUT+'/selection.png'); T.touchscreen.tap(*at(T, 'mousse.jpg')); assert n() == 2; T.click('#pick >> text=Remove'); T.touchscreen.tap(*at(T, 'mousse.jpg')); assert n() == 1; T.click('#pick >> text=Add'); ok('mode sélection : Add et Remove un par un')
     a, c = at(T, 'ciel_1.jpg'), at(T, 'ciel_2.jpg'); swipe(a, (c[0]-a[0], c[1]-a[1])); assert n() >= 3 and items(T) == p1, n(); ok('mode sélection : cadre, sans rien déplacer')
-    T.click('#pick >> text=Tout'); assert n() == 5
+    T.screenshot(path=OUT+'/selection.png'); T.click('#pick >> text=Tout'); assert n() == 5
+    swipe(a, (60, 60)); assert items(T) == p1 and n() == 5; ok('mode sélection : glisser une image choisie ne la déplace pas')
     T.click('#pick >> text=Remove'); swipe(a, (c[0]-a[0], c[1]-a[1])); assert n() == 3 and items(T) == p1, n(); ok('mode sélection : Remove par cadre, sans rien déplacer')
-    T.click('#pick >> text=Tout'); T.click('#pick .end'); assert n() == 5 and not js(T, "return W.V.multi")
+    T.click('#pick >> text=Tout'); T.click('#pick .end'); assert n() == 5 and not js(T, "return W.V.multi"); T.wait_for_timeout(200); T.screenshot(path=OUT+'/apres.png'); swipe(at(T, 'ciel_1.jpg'), (20, 20)); assert items(T) != p1; js(T, "S.undo(W.V.rec)"); ok('mode quitté : la sélection se déplace à nouveau')
     js(T, "W.select(Object.keys(W.V.rec.doc.items).slice(0,3));W.groupSelection('Volcan','#3f8efc');W.fit()"); T.wait_for_timeout(700); T.screenshot(path=OUT+'/ipad.png')
     # autre compte Dropbox : rien n'est effacé, tout est renvoyé
     sync(T); assert len(box.files) == 11, list(box.files)

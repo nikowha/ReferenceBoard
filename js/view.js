@@ -5,7 +5,7 @@ import * as I from './images.js';
 import { uid } from './model.js';
 
 const cv = document.getElementById('board'), g = cv.getContext('2d');
-const PAD = 14, TITLE = 26, BG = '#2b2b2c', INK = '#f2f2f0';
+const PAD = 14, TITLE = 26, BG = '#2b2b2c', INK = '#f2f2f0', SELECT = '#0a84ff';
 const css = "600 13px system-ui, -apple-system, 'Segoe UI', sans-serif";
 
 export const V = {
@@ -121,25 +121,26 @@ function draw() {
   I.endFrame(); S.emit('frame');
 }
 const poly = (q) => { g.beginPath(); q.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.closePath(); };
-function outline(q, w = 1.5) { poly(q); g.strokeStyle = '#000a'; g.lineWidth = w + 2; g.stroke(); g.strokeStyle = INK; g.lineWidth = w; g.stroke(); }
+function outline(q, w = 1.5, color = INK) { poly(q); g.strokeStyle = '#000a'; g.lineWidth = w + 2; g.stroke(); g.strokeStyle = color; g.lineWidth = w; g.stroke(); }
 function knob(p, round) {
   g.beginPath(); round ? g.arc(p.x, p.y, 6.5, 0, 7) : g.rect(p.x - 5, p.y - 5, 10, 10);
   g.fillStyle = INK; g.fill(); g.strokeStyle = '#1b1b1c'; g.lineWidth = 1.5; g.stroke();
 }
 function drawSelection() {
   const s = selected(); if (!s.length) return;
-  if (s.length > 1) for (const i of s) outline(G.corners(i).map(toScreen), 1);
+  g.lineJoin = 'round';
+  for (const i of s) outline(G.corners(i).map(toScreen), 4, SELECT);
   const h = handles(); if (!h) return;
-  outline(h.quad);
+  if (s.length > 1) outline(h.quad);
   if (h.rot) { g.beginPath(); g.moveTo(h.top.x, h.top.y); g.lineTo(h.rot.x, h.rot.y); g.strokeStyle = INK; g.stroke(); knob(h.rot, true); h.quad.forEach((p) => knob(p)); }
 }
 function handles() {
-  const s = selected(); if (!s.length) return null;
+  const s = selected(); if (!s.length || V.multi) return null; // mode sélection : ni poignées ni rotation
   const b = G.bbox(s);
   const q = (s.length === 1 ? G.corners(s[0]) : [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h }]).map(toScreen);
   const top = { x: (q[0].x + q[1].x) / 2, y: (q[0].y + q[1].y) / 2 }, c = { x: (q[0].x + q[2].x) / 2, y: (q[0].y + q[2].y) / 2 };
   const d = Math.hypot(top.x - c.x, top.y - c.y) || 1, wide = Math.hypot(q[1].x - q[0].x, q[1].y - q[0].y);
-  if (removing() || Math.min(d * 2, wide) < 30) return { quad: q };
+  if (Math.min(d * 2, wide) < 30) return { quad: q };
   const off = V.group ? 58 : 32;
   return { quad: q, top, c, rot: { x: top.x + (top.x - c.x) / d * off, y: top.y + (top.y - c.y) / d * off } };
 }
@@ -220,12 +221,11 @@ cv.addEventListener('pointerdown', (e) => {
 
 function begin() { // premier déplacement au-delà du seuil
   const { id, gid, touch, add } = start;
-  if (removing()) { mode = 'marquee'; start.keep = new Set(V.sel); } // retirer ne déplace jamais rien
+  if (V.multi) { mode = 'marquee'; start.keep = new Set(V.sel); } // en mode sélection, rien ne se déplace
   else if (gid) { if (V.group !== gid) select(members(gid), gid); mode = 'move'; }
   // Au doigt, glisser sur une image non sélectionnée déplace la vue, pas l'image.
-  // En mode sélection, seul un glisser parti d'une image déjà choisie déplace ; sinon il trace un cadre.
-  else if (id && (V.sel.has(id) || !(touch || V.multi))) { if (!V.sel.has(id)) select(add ? [...V.sel, id] : [id]); mode = 'move'; }
-  else if (touch && !V.multi) mode = 'pan';
+  else if (id && (V.sel.has(id) || !touch)) { if (!V.sel.has(id)) select(add ? [...V.sel, id] : [id]); mode = 'move'; }
+  else if (touch) mode = 'pan';
   else { mode = 'marquee'; start.keep = add ? new Set(V.sel) : new Set(); }
   if (mode === 'move') start.base = new Map(selected().map((i) => [i.id, i]));
 }

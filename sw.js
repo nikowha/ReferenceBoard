@@ -1,6 +1,6 @@
 // Garde l'app elle-même disponible sans réseau. Les images sont dans IndexedDB, pas ici.
 // VERSION est calculée par « npm run release » : ne pas la modifier à la main.
-const VERSION = 'f4bad44d46c2';
+const VERSION = '66816728a901';
 const FILES = {
   './': '3123cfd84497',
   'style.css': '9d009cbf48dd',
@@ -20,7 +20,7 @@ const FILES = {
   'js/store.js': '9361185bb326',
   'js/sync.js': '099875af8bf2',
   'js/ui.js': '42d61aa84213',
-  'js/view.js': '58de03bb471e',
+  'js/view.js': '8d9c5cb00077',
 };
 const NAME = 'referenceboard-' + VERSION;
 
