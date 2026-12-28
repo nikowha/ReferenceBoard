@@ -2,14 +2,15 @@
 // touche « Reconnecter ». Portée drive.file : l'app ne voit que les fichiers qu'elle a créés.
 //
 // Drive repère les fichiers par identifiant, pas par chemin. Chaque fichier porte donc la
-// propriété privée rb = boards | images | thumbs ; les dossiers ne servent qu'à la lisibilité.
+// propriétés privées rb (b2-board, b2-images, b2-thumbs, b2-dir) et b (identifiant du board) ;
+// les dossiers ne servent qu'à la lisibilité.
 // rev = « identifiant:md5 ».
 import { GOOGLE_CLIENT_ID } from './config.js';
-import { ls, lsSet, AuthError, ConflictError, NotFoundError, redirectUri, random, wait } from './cloudbase.js';
+import { ls, lsSet, AuthError, ConflictError, NotFoundError, redirectUri, random, wait, folderName } from './cloudbase.js';
 
 const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3/files';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file', FOLDER = 'application/vnd.google-apps.folder';
-const FIELDS = 'id,name,md5Checksum,size,trashed,createdTime';
+const FIELDS = 'id,name,md5Checksum,size,trashed,createdTime,appProperties';
 
 export const name = 'Google Drive';
 export const clientId = () => ls('gClient') || GOOGLE_CLIENT_ID;
@@ -20,7 +21,7 @@ export const linked = () => !!ls('gLinked');
 export const usable = () => linked() && Number(ls('gUntil')) > Date.now();
 /** Accès expiré : l'appareil reste associé, il suffit de se reconnecter. */
 export const lapse = () => { lsSet('gToken', null); lsSet('gUntil', null); };
-export const forget = () => { lapse(); lsSet('gLinked', null); lsSet('gHint', null); ids.clear(); folders.clear(); listed.clear(); };
+export const forget = () => { lapse(); lsSet('gLinked', null); lsSet('gHint', null); reset(); };
 export async function disconnect() { forget(); }
 
 /** manual : la page de retour affiche un code à recopier (secours pour l'app installée). */
@@ -49,7 +50,7 @@ export async function finish(code) {
   const r = await fetch(API + '/about?fields=user(emailAddress,permissionId)', { headers: { Authorization: 'Bearer ' + token } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw explain(r.status, j);
-  ids.clear(); folders.clear(); listed.clear();
+  reset();
   lsSet('pending', 'g:' + j.user.permissionId); lsSet('gHint', j.user.emailAddress);
   lsSet('gToken', token); lsSet('gUntil', Number(until) - 60000); lsSet('gLinked', '1');
 }
@@ -75,89 +76,74 @@ async function call(url, o = {}, tries = 0) {
 const json = async (url, o) => (await call(url, o)).json();
 const revOf = (f) => f.id + ':' + f.md5Checksum;
 
-// Identifiants connus : « images/xxx.jpg » -> fichier. Les images ne changent jamais.
+// Fichiers connus : « board/genre/nom » -> fichier. Les images ne changent jamais.
 const ids = new Map(), folders = new Map(), listed = new Map();
-const split = (path) => path.slice(1).split('/');
+function reset() { ids.clear(); folders.clear(); listed.clear(); }
 const esc = (s) => s.replace(/['\\]/g, '\\$&');
+const prop = (key, value) => `appProperties has {key='${key}' and value='${value}'}`;
+const keyOf = (f) => (f.appProperties?.b || '') + '/' + f.name;
 /** Plusieurs fichiers de même nom (deux appareils en même temps) : le plus ancien fait foi partout. */
-async function query(q) {
+async function query(q, every = false) {
   const out = new Map(); let page = '';
   do {
     const p = new URLSearchParams({ q: q + ' and trashed=false', fields: `nextPageToken,files(${FIELDS})`, pageSize: 1000, orderBy: 'createdTime', spaces: 'drive' });
     if (page) p.set('pageToken', page);
     const r = await json(API + '/files?' + p);
-    for (const f of r.files) if (!out.has(f.name)) out.set(f.name, f);
+    for (const f of r.files) { const k = every ? f.id : keyOf(f); if (!out.has(k)) out.set(k, f); }
     page = r.nextPageToken;
   } while (page);
   return [...out.values()];
 }
-const tagged = (kind) => `appProperties has {key='rb' and value='${kind}'}`;
-export async function list(path) {
-  const kind = path.slice(1), l = await query(tagged(kind));
-  for (const f of l) ids.set(kind + '/' + f.name, f);
-  return l.map((f) => ({ name: f.name, rev: revOf(f) }));
-}
-async function find(path) {
-  const [kind, file] = split(path), k = kind + '/' + file;
-  if (kind !== 'boards') {
-    if (ids.has(k)) return ids.get(k);
-    if (!listed.has(kind)) listed.set(kind, list('/' + kind).catch((e) => { listed.delete(kind); throw e; }));
-    await listed.get(kind); if (ids.has(k)) return ids.get(k);
-  }
-  const f = (await query(`${tagged(kind)} and name='${esc(file)}'`))[0];
-  if (f) ids.set(k, f); return f;
-}
 const meta = (id) => json(`${API}/files/${id}?fields=${FIELDS}`);
+const patch = (id, body, extra = '') => json(`${API}/files/${id}?fields=${FIELDS}${extra}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
-export async function download(path) {
-  if (path.startsWith('rev:')) return (await call(`${API}/files/${path.slice(4).split(':')[0]}?alt=media`)).blob();
-  const f = await find(path); if (!f) throw new NotFoundError(path);
-  try { return await (await call(`${API}/files/${f.id}?alt=media`)).blob(); }
-  catch (e) { if (e instanceof NotFoundError) ids.delete(split(path).join('/')); throw e; }
+export async function boards() {
+  const out = new Map();
+  for (const f of await query(prop('rb', 'b2-board'))) if (/^[0-9a-f]{16}$/.test(f.appProperties?.b)) out.set(f.appProperties.b, revOf(f));
+  return out;
 }
-
+export const readBoard = async (rev) => (await call(`${API}/files/${rev.split(':')[0]}?alt=media`)).blob();
 /** Les listes de Drive peuvent avoir du retard : on demande le fichier lui-même
  *  avant de conclure qu'un board a été supprimé. */
 export async function alive(rev) {
   try { return !(await meta(rev.split(':')[0])).trashed; } catch (e) { if (e instanceof NotFoundError) return false; throw e; }
 }
-
-function folder(kind) {
-  if (!folders.has(kind)) folders.set(kind, (async () => {
-    const tag = 'dossier-' + (kind || 'racine'), f = (await query(tagged(tag)))[0]; if (f) return f.id;
-    const body = { name: kind || 'ReferenceBoard', mimeType: FOLDER, appProperties: { rb: tag } };
-    if (kind) body.parents = [await folder('')];
-    return (await json(API + '/files?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).id;
-  })().catch((e) => { folders.delete(kind); throw e; }));
-  return folders.get(kind);
+async function find(id, kind, file) {
+  const k = `${id}/${kind}/${file}`, tag = prop('rb', 'b2-' + kind);
+  if (!listed.has(kind)) listed.set(kind, query(tag).then((l) => { for (const f of l) ids.set(`${f.appProperties?.b}/${kind}/${f.name}`, f); }).catch((e) => { listed.delete(kind); throw e; }));
+  await listed.get(kind); if (ids.has(k)) return ids.get(k);
+  const f = (await query(`${tag} and ${prop('b', id)} and name='${esc(file)}'`))[0];
+  if (f) ids.set(k, f); return f;
+}
+export const hasFile = async (id, kind, file) => !!await find(id, kind, file);
+export async function readFile(id, kind, file) {
+  const f = await find(id, kind, file); if (!f) throw new NotFoundError(file);
+  try { return await (await call(`${API}/files/${f.id}?alt=media`)).blob(); }
+  catch (e) { if (e instanceof NotFoundError) ids.delete(`${id}/${kind}/${file}`); throw e; }
 }
 
-/** rev : n'écrit que si le fichier n'a pas changé ; null : création ; undefined : image, écrite une fois.
- *  Drive n'a pas d'écriture conditionnelle : on vérifie juste avant. Si deux appareils
- *  écrivent au même instant, chacun retrouve ses modifications à la synchro suivante,
- *  car la fusion repart de sa copie locale. */
-export async function upload(path, body, rev, again = false) {
-  const [kind, file] = split(path), blob = body instanceof Blob ? body : new Blob([body], { type: 'application/json' });
-  if (rev) {
-    const id = rev.split(':')[0]; let m = null;
-    try { m = await meta(id); } catch (e) { if (!(e instanceof NotFoundError)) throw e; }
-    if (!m || m.trashed) throw new ConflictError('Fichier supprimé', null);
-    if (revOf(m) !== rev) throw new ConflictError('Fichier modifié', revOf(m));
-    const f = await json(`${UP}/${id}?uploadType=media&fields=${FIELDS}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: blob });
-    return { name: file, rev: revOf(f) };
-  }
-  const old = await find(path);
-  if (old && rev === null) throw new ConflictError('Fichier déjà présent', revOf(old));
-  if (old && Number(old.size) === blob.size && await alive(revOf(old))) return { name: file, rev: revOf(old) };
-  const type = blob.type || 'application/octet-stream', head = JSON.stringify({ name: file, parents: [await folder(kind)], appProperties: { rb: kind } });
-  let f;
-  try { f = await create(blob, type, head); } catch (e) { if (!(e instanceof NotFoundError)) throw e; }
-  if (!f || f.trashed) { // dossier supprimé dans Drive depuis l'ouverture de l'app
-    folders.clear(); ids.clear(); listed.clear();
-    if (again) throw new Error('Dossier ReferenceBoard introuvable dans Google Drive');
-    return upload(path, body, rev, true);
-  }
-  ids.set(kind + '/' + file, f); return { name: file, rev: revOf(f) };
+const once = (k, fn) => { if (!folders.has(k)) folders.set(k, fn().catch((e) => { folders.delete(k); throw e; })); return folders.get(k); };
+const mkdir = async (name, parent, appProperties) => json(`${API}/files?fields=id,name`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, appProperties, ...(parent ? { parents: [parent] } : {}) }) });
+const root = () => once('', async () => (await query(prop('rb', 'dossier-racine')))[0] || mkdir('ReferenceBoard', null, { rb: 'dossier-racine' }));
+/** Dossier d'un board (sub = '') ou son sous-dossier images / thumbs. */
+const folder = (id, name, sub = '') => once(id + '/' + sub, async () => {
+  const old = (await query(`${prop('rb', 'b2-dir')} and ${prop('b', id)} and ${prop('d', sub || '-')}`))[0]; if (old) return old;
+  return mkdir(sub || folderName(id, name), (sub ? await folder(id, name) : await root()).id, { rb: 'b2-dir', b: id, d: sub || '-' });
+});
+export async function rename(id, name) {
+  const f = await folder(id, name), to = folderName(id, name);
+  if (f.name !== to) { await patch(f.id, { name: to }); f.name = to; }
+}
+
+/** Crée un fichier dans le dossier du board. */
+async function put(id, name, kind, file, blob, again = false) {
+  const type = blob.type || 'application/octet-stream', dir = kind === 'board' ? '' : kind; let f;
+  try { f = await create(blob, type, JSON.stringify({ name: file, parents: [(await folder(id, name, dir)).id], appProperties: { rb: 'b2-' + kind, b: id } })); }
+  catch (e) { if (!(e instanceof NotFoundError)) throw e; }
+  if (f && !f.trashed) return f;
+  reset(); // dossier supprimé dans Drive depuis l'ouverture de l'app
+  if (again) throw new Error('Dossier du board introuvable dans Google Drive');
+  return put(id, name, kind, file, blob, true);
 }
 async function create(blob, type, head) {
   if (blob.size < 4e6) {
@@ -171,12 +157,75 @@ async function create(blob, type, head) {
   const to = r.headers.get('Location'); if (!to?.startsWith('https://www.googleapis.com/')) throw new Error('Envoi refusé par Google Drive');
   return json(to, { method: 'PUT', headers: { 'Content-Type': type }, body: blob });
 }
+export async function writeFile(id, name, kind, file, blob) {
+  const old = await find(id, kind, file);
+  if (old && Number(old.size) === blob.size && await alive(revOf(old))) return;
+  ids.set(`${id}/${kind}/${file}`, await put(id, name, kind, file, blob));
+}
+/** rev : n'écrit que si le fichier n'a pas changé ; null : création.
+ *  Drive n'a pas d'écriture conditionnelle : on vérifie juste avant. Si deux appareils
+ *  écrivent au même instant, chacun retrouve ses modifications à la synchro suivante,
+ *  car la fusion repart de sa copie locale. */
+export async function writeBoard(id, name, text, rev) {
+  const blob = new Blob([text], { type: 'application/json' });
+  if (!rev) {
+    const old = (await query(`${prop('rb', 'b2-board')} and ${prop('b', id)}`))[0];
+    if (old) throw new ConflictError('Fichier déjà présent', revOf(old));
+    return revOf(await put(id, name, 'board', 'board.json', blob));
+  }
+  const file = rev.split(':')[0]; let m = null;
+  try { m = await meta(file); } catch (e) { if (!(e instanceof NotFoundError)) throw e; }
+  if (!m || m.trashed) throw new ConflictError('Fichier supprimé', null);
+  if (revOf(m) !== rev) throw new ConflictError('Fichier modifié', revOf(m));
+  return revOf(await json(`${UP}/${file}?uploadType=media&fields=${FIELDS}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: blob }));
+}
 /** Mis à la corbeille de Drive, donc récupérable. */
-export async function remove(path) {
-  const [kind, file] = split(path);
-  for (let k = 0; k < 5; k++) {
-    const f = (await query(`${tagged(kind)} and name='${esc(file)}'`))[0]; if (!f) return;
-    ids.delete(kind + '/' + file);
-    await call(`${API}/files/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
+export async function removeBoard(id) {
+  for (const kind of ['b2-board', 'b2-dir']) for (const f of await query(`${prop('rb', kind)} and ${prop('b', id)}`, true)) {
+    try { await patch(f.id, { trashed: true }); } catch (e) { if (!(e instanceof NotFoundError)) throw e; }
+  }
+  for (const m of [ids, folders]) for (const k of [...m.keys()]) if (k.startsWith(id + '/')) m.delete(k);
+}
+
+// ---- ancien rangement : dossiers boards, images et thumbs communs à tous les boards
+const old = new Map();
+export async function oldBoards() {
+  const out = new Map();
+  for (const f of await query(prop('rb', 'boards'))) { const id = /^([0-9a-f]{16})\.json$/.exec(f.name)?.[1]; if (id) out.set(id, revOf(f)); }
+  old.clear();
+  if (out.size) for (const kind of ['images', 'thumbs']) for (const f of await query(prop('rb', kind))) old.set(kind + '/' + f.name, f);
+  return out;
+}
+/** files = [{ kind, file, copy }] ; déplacés côté Drive, sans repasser par l'appareil. */
+export async function bringOld(id, name, files) {
+  for (const kind of ['images', 'thumbs']) {
+    const to = (await folder(id, name, kind)).id, appProperties = { rb: 'b2-' + kind, b: id }, todo = files.filter((f) => f.kind === kind && old.has(kind + '/' + f.file));
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (let f; (f = todo.shift());) {
+        const src = old.get(kind + '/' + f.file); let n;
+        try {
+          if (f.copy) n = await json(`${API}/files/${src.id}/copy?fields=${FIELDS}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.file, parents: [to], appProperties }) });
+          else {
+            const from = (await json(`${API}/files/${src.id}?fields=parents`)).parents || [];
+            n = await patch(src.id, { appProperties }, `&addParents=${to}` + (from.length ? `&removeParents=${from.join(',')}` : ''));
+          }
+          ids.set(`${id}/${kind}/${f.file}`, n); if (!f.copy) old.delete(kind + '/' + f.file);
+        } catch (e) { if (!(e instanceof NotFoundError)) throw e; old.delete(kind + '/' + f.file); }
+      }
+    }));
+  }
+}
+export const hasOld = (kind, file) => old.has(kind + '/' + file);
+export async function dropOld(id) {
+  for (const f of await query(`${prop('rb', 'boards')} and name='${id}.json'`, true)) await patch(f.id, { trashed: true });
+}
+/** Retire les anciens dossiers une fois vides. Un fichier restant n'est effacé que si le même
+ *  (nom = empreinte du contenu) est déjà rangé dans le dossier d'un board. */
+export async function sweepOld() {
+  const kept = new Set([...ids.keys()].map((k) => k.slice(k.indexOf('/') + 1)));
+  for (const [k, f] of [...old]) if (kept.has(k)) { await patch(f.id, { trashed: true }); old.delete(k); }
+  for (const kind of ['boards', 'images', 'thumbs']) {
+    if ((await query(prop('rb', kind))).length) continue;
+    for (const f of await query(prop('rb', 'dossier-' + kind), true)) await patch(f.id, { trashed: true });
   }
 }

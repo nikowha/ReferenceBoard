@@ -25,7 +25,7 @@ function route() {
 // ---- accueil -------------------------------------------------------------------------------
 const statusText = () => ({
   local: 'Sur cet appareil seulement', offline: 'Hors ligne', auth: 'Reconnecter ' + cloud.name(), error: 'Synchro en échec', ok: 'Synchronisé', idle: '',
-  syncing: Y.status.uploads ? `Envoi : ${plural(Y.status.uploads, 'image')}` : 'Synchro…',
+  syncing: Y.status.tidying ? 'Rangement du cloud…' : Y.status.uploads ? `Envoi : ${plural(Y.status.uploads, 'image')}` : 'Synchro…',
 }[Y.status.state]);
 const offlineText = (rec) => {
   if (!rec.offline) return '';
@@ -62,7 +62,7 @@ const boardMenu = (r) => dialog(r.doc.name, (close) => h('div', { class: 'stack'
   h('button', { class: 'btn', onclick: () => { close(); offline(r); } }, 'Mode hors ligne…'),
   h('button', { class: 'btn', onclick: async () => {
     close();
-    if (await confirmBox('Supprimer « ' + r.doc.name + ' » ?', cloud.connected() ? `Le board sera supprimé de ${cloud.name()} et des autres appareils. Les fichiers images restent dans le cloud.` : 'Ce board n’existe que sur cet appareil. Cette suppression est définitive.', 'Supprimer')) { await S.deleteBoard(r); home(); }
+    if (await confirmBox('Supprimer « ' + r.doc.name + ' » ?', cloud.connected() ? `Le board sera supprimé de ${cloud.name()} et des autres appareils. Son dossier et ses images vont à la corbeille du cloud.` : 'Ce board n’existe que sur cet appareil. Cette suppression est définitive.', 'Supprimer')) { await S.deleteBoard(r); home(); }
   } }, 'Supprimer…')));
 
 // ---- barre du board ---------------------------------------------------------------------------

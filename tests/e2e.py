@@ -13,23 +13,35 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f'http://127.0.0.1:{srv.server_port}/'
 
 class Dropbox:
-    files, n, calls, account = {}, 0, [], 'compte1'
+    files, n, calls, account, snaps = {}, 0, [], 'compte1', []
     def handle(s, route):
         rq = route.request; cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}
         if rq.method == 'OPTIONS': return route.fulfill(status=200, headers=cors)
         path = re.sub(r'https://[^/]+', '', rq.url); s.calls.append(path)
         J = lambda o, st=200: route.fulfill(status=st, headers=cors, content_type='application/json', body=json.dumps(o))
-        meta = lambda p: {'.tag': 'file', 'name': p.split('/')[-1], 'rev': s.files[p][0]}
+        meta = lambda p: {'.tag': 'file', 'name': p.split('/')[-1], 'rev': s.files[p][0], 'size': len(s.files[p][1]), 'path_display': p, 'path_lower': p.lower()}
+        def moved(a, b, copy=False):
+            hit = [p for p in s.files if p == a or p.startswith(a + '/')]
+            if getattr(s, 'denied', 0) and copy is not None and '/images/' in a: return False
+            if not hit or any(p.startswith(b + '/') or p == b for p in s.files): return False
+            for p in hit:
+                s.n += 1; s.files[b + p[len(a):]] = (f'{s.n:09x}', s.files[p][1])
+                if not copy: del s.files[p]
+            return True
         if path == '/oauth2/token':
             assert 'code_verifier' in rq.post_data or 'refresh_token' in rq.post_data
             return J({'access_token': 'A', 'expires_in': 14400} if 'refresh_token=' in rq.post_data else {'access_token': 'A', 'expires_in': 14400, 'refresh_token': 'R', 'account_id': s.account})
         assert rq.headers['authorization'] == 'Bearer A'
-        if path == '/2/files/list_folder':
-            d = rq.post_data_json['path'] + '/'
-            e = [meta(p) for p in s.files if p.startswith(d)]
-            return J({'entries': e, 'has_more': False, 'cursor': ''}) if e else J({'error_summary': 'path/not_found/'}, 409)
+        if path in ('/2/files/list_folder', '/2/files/list_folder/continue'):
+            old = {} if path.endswith('folder') else s.snaps[int(rq.post_data_json['cursor'])]
+            if path.endswith('folder'): assert rq.post_data_json['path'] == '' and rq.post_data_json['recursive']
+            e = [{'.tag': 'deleted', 'path_lower': p.lower()} for p in old if p not in s.files] + [meta(p) for p, v in s.files.items() if old.get(p) != v[0]]
+            s.snaps.append({p: v[0] for p, v in s.files.items()}); return J({'entries': e, 'has_more': False, 'cursor': str(len(s.snaps)-1)})
+        if path == '/2/files/move_v2': b = rq.post_data_json; return J({}) if moved(b['from_path'], b['to_path']) else J({'error_summary': 'to/conflict/folder/'}, 409)
+        if re.match(r'/2/files/(move|copy)_batch_v2', path): s.job = [moved(x['from_path'], x['to_path'], 'copy' in path) for x in rq.post_data_json['entries']]; s.jobs = 0; return J({'.tag': 'async_job_id', 'async_job_id': 'j'})
+        if path.endswith('_batch/check_v2'): s.jobs += 1; return J({'.tag': 'in_progress'} if s.jobs < 2 else {'.tag': 'complete', 'entries': [{'.tag': 'success' if x else 'failure'} for x in s.job]})
         if path == '/2/files/delete_v2':
-            s.files.pop(rq.post_data_json['path'], None); return J({})
+            x = rq.post_data_json['path']; [s.files.pop(p) for p in list(s.files) if p.lower() == x.lower() or p.lower().startswith(x.lower() + '/')]; return J({})
         arg = json.loads(rq.headers['dropbox-api-arg'])
         if path == '/2/files/download':
             p = arg['path']
@@ -41,17 +53,19 @@ class Dropbox:
             if (m == 'add' and cur) or (isinstance(m, dict) and (not cur or cur[0] != m['update'])): return J({'error_summary': 'path/conflict/file/'}, 409)
             s.n += 1; s.files[p] = (f'{s.n:09x}', rq.post_data_buffer or b''); return J(meta(p))
         raise AssertionError(path)
-    def board(s): return json.loads(next(v[1] for k, v in s.files.items() if k.startswith('/boards/')))
+    def board(s): return json.loads(next(v[1] for k, v in s.files.items() if k.endswith('/board.json')))
 box = Dropbox()
 
 class Drive:
     """Faux Google Drive : identifiants, doublons permis, liste en retard, accès expirable."""
     def __init__(s): s.files, s.n, s.lag, s.valid, s.user = {}, 0, False, True, '42'
-    def meta(s, i): f = s.files[i]; return {'id': i, 'name': f['name'], 'md5Checksum': hashlib.md5(f['data']).hexdigest(), 'size': str(len(f['data'])), 'trashed': s.dead(i), 'createdTime': f'{f["n"]:09d}'}
+    def meta(s, i): f = s.files[i]; return {'id': i, 'name': f['name'], 'md5Checksum': hashlib.md5(f['data']).hexdigest(), 'size': str(len(f['data'])), 'trashed': s.dead(i), 'createdTime': f'{f["n"]:09d}', 'appProperties': f['props'], 'parents': f['up']}
     def dead(s, i): f = s.files.get(i); return bool(f) and (f['trashed'] or any(s.dead(x) for x in f['up']))
     def new(s, m, data):
-        s.n += 1; i = f'id{s.n}'; s.files[i] = {'name': m['name'], 'rb': m['appProperties']['rb'], 'data': data, 'trashed': False, 'n': s.n, 'up': m.get('parents', [])}; return i
-    def of(s, kind): return {f['name']: f['data'] for i, f in s.files.items() if f['rb'] == kind and not s.dead(i)}
+        s.n += 1; i = f'id{s.n}'; s.files[i] = {'name': m['name'], 'rb': m['appProperties']['rb'], 'props': m['appProperties'], 'data': data, 'trashed': False, 'n': s.n, 'up': m.get('parents', [])}; return i
+    def tree(s): return sorted('/'.join([s.files[f['up'][0]]['name'] if f['up'] else '', f['name']]) for i, f in s.files.items() if not s.dead(i))
+    def of(s, kind):
+        kind = {'images': 'b2-images', 'thumbs': 'b2-thumbs', 'boards': 'b2-board'}.get(kind, kind); return {f['props'].get('b', '') + f['name']: f['data'] for i, f in s.files.items() if f['rb'] == kind and not s.dead(i)}
     def handle(s, route):
         rq = route.request; cors = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': 'Location'}
         if rq.method == 'OPTIONS': return route.fulfill(status=200, headers=cors)
@@ -60,11 +74,12 @@ class Drive:
         if not s.valid or rq.headers.get('authorization') != 'Bearer GT': return J({'error': {'errors': [{'reason': 'authError'}]}}, 401)
         if p == '/drive/v3/about': return J({'user': {'emailAddress': 'a@b.c', 'permissionId': s.user}})
         if p == '/drive/v3/files' and rq.method == 'GET':
-            kind = re.search(r"value='([^']+)'", q['q'])[1]; nm = re.search(r" name='([^']+)'", q['q'])
-            l = [i for i, f in sorted(s.files.items(), key=lambda x: x[1]['n']) if f['rb'] == kind and not s.dead(i) and (not nm or f['name'] == nm[1])]
-            if s.lag: l = [i for i in l if kind != 'boards']
+            want = dict(re.findall(r"key='(\w+)' and value='([^']*)'", q['q'])); nm = re.search(r" name='([^']+)'", q['q']); kind = want['rb']
+            l = [i for i, f in sorted(s.files.items(), key=lambda x: x[1]['n']) if all(f['props'].get(k) == v for k, v in want.items()) and not s.dead(i) and (not nm or f['name'] == nm[1])]
+            if s.lag: l = [i for i in l if kind != 'b2-board']
             return J({'files': [s.meta(i) for i in l]})
-        if p == '/drive/v3/files': return J({'id': s.new(rq.post_data_json, b'')})
+        if p == '/drive/v3/files': return J(s.meta(s.new(rq.post_data_json, b'')))
+        if p.endswith('/copy'): return J(s.meta(s.new(rq.post_data_json, s.files[p.split('/')[-2]]['data'])))
         if p == '/upload/drive/v3/files' and rq.method == 'POST':
             if q['uploadType'] == 'resumable':
                 s.pend = rq.post_data_json; return J({}, Location='https://www.googleapis.com/upload/drive/v3/files?upload_id=x')
@@ -75,7 +90,9 @@ class Drive:
         i = p.split('/')[-1]
         if i not in s.files: return J({'error': {'errors': [{'reason': 'notFound'}]}}, 404)
         if p.startswith('/upload'): s.files[i]['data'] = rq.post_data_buffer; return J(s.meta(i))
-        if rq.method == 'PATCH': s.files[i]['trashed'] = rq.post_data_json['trashed']; return J({'id': i})
+        if rq.method == 'PATCH':
+            f, b = s.files[i], rq.post_data_json; f['trashed'] = b.get('trashed', f['trashed']); f['name'] = b.get('name', f['name']); f['props'] = {**f['props'], **b.get('appProperties', {})}; f['rb'] = f['props']['rb']
+            f['up'] = [x for x in f['up'] if x not in q.get('removeParents', '').split(',')] + ([q['addParents']] if 'addParents' in q else []); return J(s.meta(i))
         if q.get('alt') == 'media': return route.fulfill(status=200, headers=cors, body=s.files[i]['data'])
         return J(s.meta(i))
     def login(s, route):
@@ -145,7 +162,7 @@ with sync_playwright() as pw:
     assert abs(i['crop']['w']-.75) < .02 and abs(i['rot']-1.5708) < .001, i; ok('recadrage et rotation')
     lv = js(A, "const I=await import('./js/images.js');return I.levelFor({w:3000,h2:2000},2000)"); assert lv == 2048
     A.keyboard.press('Escape'); A.keyboard.press('f'); A.wait_for_timeout(500); A.screenshot(path=OUT+'/bureau.png')
-    sync(A); names = sorted(k.split('/')[1] for k in box.files); assert names.count('images') == 4 and names.count('thumbs') == 4 and names.count('boards') == 1; ok('envoi vers Dropbox')
+    sync(A); tops = {k.split('/')[1] for k in box.files}; names = [k.split('/')[2] for k in box.files]; assert len(tops) == 1 and re.fullmatch(r'Islande \[[0-9a-f]{16}\]', next(iter(tops))) and names.count('images') == 4 and names.count('thumbs') == 4 and names.count('board.json') == 1, box.files.keys(); ok('envoi vers Dropbox')
 
     # ---- appareil B : miniatures d'abord, HD à la demande
     cb, B = device(b); B.wait_for_selector('.card'); sync(B); box.calls.clear()
@@ -182,7 +199,7 @@ with sync_playwright() as pw:
     # suppression du board
     B.click("#bar [title='Tous les boards']")
     A.click("#bar [title='Tous les boards']"); A.wait_for_timeout(400); A.screenshot(path=OUT+'/accueil.png')
-    A.click('.card .more'); A.click('#dlg >> text=Supprimer…'); A.click('#dlg .btn.main'); sync(A); assert not any(k.startswith('/boards') for k in box.files)
+    A.click('.card .more'); A.click('#dlg >> text=Supprimer…'); A.click('#dlg .btn.main'); sync(A); assert not any(k.endswith('/board.json') for k in box.files)
     sync(B); assert 'Supprimé du cloud' in B.inner_text('#list'); ok('board supprimé ailleurs : la copie hors ligne reste')
     ca.close(); cb.close()
 
@@ -230,7 +247,7 @@ with sync_playwright() as pw:
     assert len(items(T)) == 5 and len(box.files) == 11, list(box.files); ok('changement de compte Dropbox : boards conservés et renvoyés')
     # board supprimé juste après sa création
     js(T, "const r=await S.createBoard('Bref');const p=Y.sync();await S.deleteBoard(r);await p"); sync(T); sync(T)
-    assert sum(k.startswith('/boards') for k in box.files) == 1 and js(T, "return S.recs.size") == 1; ok('board supprimé pendant son premier envoi : ne revient pas')
+    assert sum(k.endswith('/board.json') for k in box.files) == 1 and js(T, "return S.recs.size") == 1; ok('board supprimé pendant son premier envoi : ne revient pas')
     ct.close()
 
     # ---- Google Drive : passage depuis Dropbox, HD absentes de l'appareil comprises
@@ -249,7 +266,7 @@ with sync_playwright() as pw:
     G2.wait_for_selector('.card'); sync(G2); G2.click('.card .open'); until(G2, "(await D.keys('thumbs')).length==3"); G1.click('.card .open'); G1.wait_for_timeout(400); ok('second appareil : board et miniatures reçus de Google Drive')
     # écritures concurrentes : la seconde écrase la première sur Drive, puis tout se répare
     move = lambda p, k: js(p, f"const i=Object.values(W.V.rec.doc.items).find(i=>i.a.name=='{k}');S.apply(W.V.rec,[['items',i.id,{{...i,x:i.x+777}}]]);return i.x+777")
-    xa = move(G1, 'roche_1.jpg'); before = dict(gd.of('boards')); sync(G1); bid = next(i for i, f in gd.files.items() if f['rb'] == 'boards'); xb = move(G2, 'roche_2.jpg')
+    xa = move(G1, 'roche_1.jpg'); before = dict(gd.of('boards')); sync(G1); bid = next(i for i, f in gd.files.items() if f['rb'] == 'b2-board'); xb = move(G2, 'roche_2.jpg')
     lone = js(G2, "return JSON.stringify(W.V.rec.doc)"); sync(G2); gd.files[bid]['data'] = lone.encode(); sync(G1); sync(G2); sync(G1)
     for p in (G1, G2): d = {i['a']['name']: i['x'] for i in items(p)}; assert abs(d['roche_1.jpg']-xa) < 1e-6 and abs(d['roche_2.jpg']-xb) < 1e-6, d
     ok('écritures simultanées sur Drive : rien de perdu')
@@ -261,6 +278,8 @@ with sync_playwright() as pw:
     # retour ouvert hors de l'app : code à recopier, sans connexion automatique
     c3, G3 = device(b, fresh=True); G3.goto(URL + '#state=g.inconnu&access_token=GT&expires_in=3599'); G3.reload(); G3.goto('about:blank'); G3.goto(URL + '#state=g.inconnu&access_token=GT&expires_in=3599'); G3.wait_for_selector('text=Code de connexion'); code = G3.input_value('#dlg input'); assert code.startswith('GT~') and not js(G3, "return localStorage['rb.gLinked']") and 'access_token' not in G3.url; c3.close()
     js(G2, "(await import('./js/gdrive.js')).lapse()"); js(G2, f"await (await import('./js/cloud.js')).finish('gdrive','{code}')"); sync(G2); ok('connexion par code')
+    # renommer le board renomme son dossier
+    js(G1, "S.rename(W.V.rec,'Côte: été/hiver')"); sync(G1); tr = gd.tree(); assert any(re.fullmatch(r'ReferenceBoard/Côte été hiver \[[0-9a-f]{16}\]', x) for x in tr) and not any('Migr' in x for x in tr), tr; sync(G2); ok('Google Drive : un dossier par board, renommé avec lui')
     # autre compte Google par erreur : rien n'y part sans accord
     n0 = len(gd.files); js(G2, "(await import('./js/gdrive.js')).lapse()"); gd.user = '99'
     G2.evaluate("import('./js/gdrive.js').then(m=>m.authUrl(false)).then(u=>location.href=u)"); G2.wait_for_selector('text=Compte différent'); t = G2.inner_text('#dlg'); assert 'ne sont pas' in t, t
@@ -268,11 +287,37 @@ with sync_playwright() as pw:
     gd.user = '42'; G2.evaluate("import('./js/gdrive.js').then(m=>m.authUrl(false)).then(u=>location.href=u)"); G2.wait_for_selector('text=Google Drive connecté'); sync(G2); assert len(gd.files) == n0 and len(gd.of('boards')) == 1; ok('mauvais compte Google : refusé sans rien copier ni perdre')
     # dossier jeté dans Drive pendant que l'app est ouverte
     for f in gd.files.values(): f['trashed'] |= f['rb'] == 'dossier-racine'
-    G1.set_input_files('#files', PICS[4:]); until(G1, "Object.keys(W.V.rec.doc.items).length==4"); sync(G1); assert len(gd.of('images')) == 1 and len(gd.of('boards')) == 1, gd.of('images').keys()
-    bid = next(i for i, f in gd.files.items() if f['rb'] == 'boards' and not gd.dead(i)); ok('dossier jeté dans Drive : recréé, rien n’est envoyé à la corbeille'); sync(G2)
+    G1.set_input_files('#files', PICS[4:]); until(G1, "Object.keys(W.V.rec.doc.items).length==4"); sync(G1); assert len(gd.of('images')) == 4 and len(gd.of('boards')) == 1, gd.of('images').keys()
+    bid = next(i for i, f in gd.files.items() if f['rb'] == 'b2-board' and not gd.dead(i)); ok('dossier jeté dans Drive : recréé, rien n’est envoyé à la corbeille'); sync(G2)
     # suppression : corbeille Drive, puis disparition ailleurs
     G1.click("#bar [title='Tous les boards']"); G1.click('.card .more'); G1.click('#dlg >> text=Supprimer…'); G1.click('#dlg .btn.main'); sync(G1); assert not gd.of('boards') and gd.files[bid]['trashed']; sync(G2); assert js(G2, "return S.recs.size") == 0; ok('suppression via Google Drive')
     c1.close(); c2.close()
+
+    # ---- ancien rangement : deux boards qui partagent une image, dans les deux clouds
+    def old_layout(names):
+        img = {n: (hashlib.sha256(PICS[k]['buffer']).hexdigest(), PICS[k]) for k, n in enumerate('abc')}
+        def it(k, n): h, p = img[n]; im = Image.open(io.BytesIO(p['buffer'])); return {'id': f'{k:016x}', 'a': {'h': h, 'ext': 'jpg', 't': 'jpg', 'w': im.width, 'h2': im.height, 'size': len(p['buffer']), 'name': p['name']}, 'x': k * 500, 'y': 0, 's': .2, 'rot': 0, 'flip': False, 'crop': {'x': 0, 'y': 0, 'w': 1, 'h': 1}, 'z': k, 'g': None, 'u': 5}
+        docs = [{'v': 1, 'id': c * 16, 'name': n, 'nameU': 1, 'items': {f'{k:016x}': it(k, x) for k, x in enumerate(u)}, 'groups': {}, 'dead': {}} for c, n, u in (('1', names[0], 'ab'), ('2', names[1], 'bc'))]
+        return docs, {h: p['buffer'] for h, p in img.values()}
+    docs, imgs = old_layout(['Forêt', 'Mer']); box.files.clear(); box.account = 'compte1'; c4, M1 = device(b); sync(M1) # synchro de démarrage à vide, avant de poser l'ancien rangement
+    for d in docs: box.n += 1; box.files[f"/boards/{d['id']}.json"] = (f'{box.n:09x}', json.dumps(d).encode())
+    for h, v in imgs.items():
+        for k in ('images', 'thumbs'): box.n += 1; box.files[f'/{k}/{h}.jpg'] = (f'{box.n:09x}', v)
+    # l'appareil connaît déjà les boards ; l'un des fichiers est illisible pendant le rangement, une copie échoue
+    js(M1, "const M=await import('./js/model.js');for(const d of " + json.dumps(docs) + "){const r={id:d.id,doc:d,rev:'vieux',dirty:0,offline:false,pending:null,gone:false};S.recs.set(d.id,r);await S.saveNow(r)}")
+    box.calls.clear(); k1 = f"/boards/{docs[0]['id']}.json"; good = box.files[k1]; box.files[k1] = ('bad', b'{abime')
+    js(M1, "await Y.sync();await Y.sync()"); assert js(M1, "return S.recs.size") == 2 and js(M1, "return Y.status.state") == 'error' and k1 in box.files and any(k.startswith('/images/') for k in box.files)
+    box.files[k1] = good; real = box.denied = 2; js(M1, "await Y.sync()"); assert k1 in box.files and js(M1, "return S.recs.size") == 2; box.denied = 0; ok('rangement interrompu : rien n’est effacé, il reprend')
+    errors.clear(); sync(M1); tops = sorted({k.split('/')[1] for k in box.files}); assert tops == ['Forêt [' + '1'*16 + ']', 'Mer [' + '2'*16 + ']'] and len(box.files) == 10, box.files.keys()
+    assert len(js(M1, "return [...S.recs.keys()]")) == 2
+    M1.click('.card >> nth=0'); until(M1, "(await D.keys('thumbs')).length>=2"); js(M1, "S.rename(W.V.rec,'Océan')"); sync(M1); assert any(k.startswith('/Océan [') for k in box.files) and len(box.files) == 10; c4.close(); ok('ancien dossier Dropbox rangé par board, renommage suivi')
+    gd.files.clear(); r0 = gd.new({'name': 'ReferenceBoard', 'appProperties': {'rb': 'dossier-racine'}}, b''); sub = {k: gd.new({'name': k, 'appProperties': {'rb': 'dossier-' + k}, 'parents': [r0]}, b'') for k in ('boards', 'images', 'thumbs')}
+    for d in docs: gd.new({'name': d['id'] + '.json', 'appProperties': {'rb': 'boards'}, 'parents': [sub['boards']]}, json.dumps(d).encode())
+    for h, v in imgs.items():
+        for k in ('images', 'thumbs'): gd.new({'name': h + '.jpg', 'appProperties': {'rb': k}, 'parents': [sub[k]]}, v)
+    c5, M2 = device(b, fresh=True); js(M2, f"localStorage['rb.cloud']='gdrive';await (await import('./js/cloud.js')).finish('gdrive','GT~'+(Date.now()+3e6));await Y.adopt()"); sync(M2); tr = gd.tree()
+    assert len(gd.of('images')) == 4 and len(gd.of('thumbs')) == 4 and len(gd.of('boards')) == 2 and sum(x.startswith('ReferenceBoard/') for x in tr) == 2 and 'ReferenceBoard/images' not in tr, tr
+    M2.click('.card >> nth=0'); until(M2, "(await D.keys('thumbs')).length>=2"); c5.close(); ok('ancien dossier Google Drive rangé par board')
 
     # ---- l'interface ne zoome pas (viewport neutralisé : iOS ignore user-scalable=no)
     cz, Z = device(b, viewport={'width': 820, 'height': 1180}, has_touch=True, is_mobile=True)

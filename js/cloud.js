@@ -12,11 +12,11 @@ export const connected = () => p().linked();
 /** Accès encore valable (Google Drive demande de se reconnecter environ chaque heure). */
 export const usable = () => p().usable();
 export const lapse = () => p().lapse();
-export const list = (path) => p().list(path);
-export const download = (path) => p().download(path);
-export const upload = (path, body, rev) => p().upload(path, body, rev);
-export const remove = (path) => p().remove(path);
-export const alive = (rev) => p().alive(rev);
+// Mêmes fonctions dans dropbox.js et gdrive.js : voir leurs commentaires.
+const via = (f) => (...a) => p()[f](...a);
+export const [boards, readBoard, writeBoard, removeBoard, rename, alive] = ['boards', 'readBoard', 'writeBoard', 'removeBoard', 'rename', 'alive'].map(via);
+export const [readFile, writeFile, hasFile] = ['readFile', 'writeFile', 'hasFile'].map(via);
+export const [oldBoards, bringOld, hasOld, dropOld, sweepOld] = ['oldBoards', 'bringOld', 'hasOld', 'dropOld', 'sweepOld'].map(via);
 export const disconnect = () => p().disconnect();
 
 function use(id) {

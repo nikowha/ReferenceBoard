@@ -40,13 +40,14 @@ Raccourcis : `S` mode sélection, `E` mode édition, `G` grouper ; en mode édit
   - *Tout resynchroniser* : copie identique au cloud, suppressions comprises.
 - **Conflits** : fusion image par image, la modification la plus récente gagne.
 - **Google Drive** : portée `drive.file`, l'app ne voit que les fichiers qu'elle a créés. Un seul cloud à la fois par appareil ; *Réglages → Passer à…* transfère tout.
+- **Rangement du cloud** : un dossier par board, `Nom du board [identifiant]`, avec `board.json`, `images/` et `thumbs/`. Renommer le board renomme son dossier. Ne rien renommer ni déplacer à la main.
 - **Authentification** : OAuth PKCE de Dropbox, sans secret. L'app ne voit que son dossier `Applications/<nom de l'app>`.
 
 ## Limites connues
 
 - iPad : Safari peut effacer après 7 jours sans visite les données d'un site **non installé**. Installe l'app.
 - 145 Mo par image au maximum. Les GIF s'affichent sans animation. HEIC et TIFF sont convertis en JPEG si l'appareil sait les lire.
-- Supprimer une image d'un board ne supprime pas son fichier dans Dropbox.
+- Supprimer une image d'un board ne supprime pas son fichier dans le cloud ; supprimer le board met tout son dossier à la corbeille.
 - Une seule fenêtre active par navigateur : la dernière ouverte prend la main, l'autre se met en pause.
 
 ## Développement

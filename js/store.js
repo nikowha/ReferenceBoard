@@ -9,6 +9,7 @@ export const on = (type, fn) => bus.addEventListener(type, (e) => fn(e.detail));
 
 // rec = { id, doc, rev, dirty, offline, pending, gone }
 //   dirty : nombre de modifications pas encore envoyées
+//   up : images dont le fichier est dans le dossier cloud de ce board { sha256: 1 }
 //   pending : écart avec le cloud pour un board hors ligne ; gone : supprimé du cloud
 export const recs = new Map();
 const timers = new Map(), histories = new Map();
@@ -92,8 +93,8 @@ export function rename(rec, name) {
 
 // ---- fichiers images ---------------------------------------------------------------
 export const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', bmp: 'image/bmp' };
-export const thumbPath = (a) => `/thumbs/${a.h}.${a.t}`;
-export const hdPath = (a) => `/images/${a.h}.${a.ext}`;
+export const thumbFile = (a) => `${a.h}.${a.t}`;
+export const hdFile = (a) => `${a.h}.${a.ext}`;
 const HD_CACHE = 400e6; // HD consultées à la demande, hors boards hors ligne
 const flying = new Map();
 export const offlineHashes = () => {
@@ -106,18 +107,25 @@ const once = (key, fn) => {
   if (!flying.has(key)) flying.set(key, fn().finally(() => flying.delete(key)));
   return flying.get(key);
 };
+/** Une image peut servir dans plusieurs boards : on cherche dans le dossier de chacun. */
+async function fetchFile(kind, a) {
+  const homes = [...recs.values()].filter((x) => M.hashes(x.doc).has(a.h)).sort((x, y) => !!y.up?.[a.h] - !!x.up?.[a.h]);
+  let err = new cloud.NotFoundError(a.name);
+  for (const x of homes) try { return await cloud.readFile(x.id, kind, kind === 'thumbs' ? thumbFile(a) : hdFile(a)); } catch (e) { if (!(e instanceof cloud.NotFoundError)) throw e; err = e; }
+  throw err;
+}
 const reachable = () => cloud.usable() && navigator.onLine;
 /** Renvoie le fichier local, sinon le télécharge et le garde ; null si injoignable. */
 export const thumb = (a) => once('t' + a.h, async () => {
   const b = await db.getFile('thumbs', a.h);
   if (b || !reachable()) return b || null;
-  const n = new Blob([await cloud.download(thumbPath(a))], { type: MIME[a.t] });
+  const n = new Blob([await fetchFile('thumbs', a)], { type: MIME[a.t] });
   await db.putThumb(a.h, n); return n;
 });
 export const hd = (a) => once('h' + a.h, async () => {
   const b = await db.getFile('hd', a.h);
   if (b || !reachable()) return b || null;
-  const n = new Blob([await cloud.download(hdPath(a))], { type: MIME[a.ext] });
+  const n = new Blob([await fetchFile('images', a)], { type: MIME[a.ext] });
   if (a.size && n.size !== a.size) throw new Error('Image incomplète reçue du cloud');
   try { await db.putHd(a.h, n); trimSoon(); } catch (e) { if (holding || offlineHashes().has(a.h)) throw e; }
   return n;
@@ -131,6 +139,7 @@ const trimSoon = () => { clearTimeout(trimTimer); trimTimer = setTimeout(() => t
 export async function trimHd(max = HD_CACHE) {
   if (holding || !cloud.connected()) return; // sans cloud, l'appareil est l'unique copie
   const keep = offlineHashes();
+  for (const r of recs.values()) for (const h of M.hashes(r.doc)) if (!r.up?.[h]) keep.add(h); // pas encore dans le cloud
   await db.trim((metas, queued) => {
     let sum = 0;
     return metas.filter((m) => !keep.has(m.h) && !queued.has(m.h)).sort((a, b) => b.at - a.at)
@@ -142,9 +151,7 @@ export async function trimHd(max = HD_CACHE) {
  *  passeraient pour supprimés ailleurs et seraient effacés ici. On renvoie tout. */
 export async function rebase() {
   for (const k of await db.keys('kv')) if (String(k).startsWith('del:')) await db.del('kv', k);
-  const have = new Set([...await db.keys('hd'), ...await db.keys('thumbs')]);
   for (const rec of recs.values()) {
-    for (const { a } of Object.values(rec.doc.items)) if (have.has(a.h)) await db.put('queue', { h: a.h, ext: a.ext, t: a.t }, a.h);
-    Object.assign(rec, { rev: null, dirty: rec.dirty + 1, pending: null, gone: false }); await saveNow(rec);
+    Object.assign(rec, { rev: null, up: {}, dirty: rec.dirty + 1, pending: null, gone: false }); await saveNow(rec);
   }
 }

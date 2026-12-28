@@ -24,7 +24,6 @@ export async function absent() {
 }
 export const status = { state: 'idle', message: '', uploads: 0 };
 const set = (state, message = '') => { status.state = state; status.message = message; S.emit('status'); };
-const path = (id) => `/boards/${id}.json`;
 let running = null, again = false, timer;
 
 export const schedule = (ms = 2500) => { clearTimeout(timer); timer = setTimeout(() => sync(), ms); };
@@ -56,23 +55,17 @@ function report(e) {
 }
 
 async function pass() {
+  status.uploads = 0;
   for (const k of await db.keys('kv')) if (String(k).startsWith('del:')) {
-    await cloud.remove(path(k.slice(4))); await db.del('kv', k);
+    const id = k.slice(4); await cloud.removeBoard(id); await cloud.dropOld(id); await db.del('kv', k);
   }
-  // Les images partent avant les boards : aucun appareil ne voit une image sans fichier.
-  const queue = await db.all('queue'); status.uploads = queue.length; S.emit('status');
-  await pool(queue, 3, async (q) => {
-    const [t, f] = await Promise.all([db.getFile('thumbs', q.h), db.getFile('hd', q.h)]);
-    if (f) await cloud.upload(S.hdPath(q), f);
-    if (t) await cloud.upload(S.thumbPath(q), t);
-    await db.del('queue', q.h); status.uploads--; S.emit('status');
-  });
-  const remote = new Map();
-  for (const e of await cloud.list('/boards')) {
-    const m = /^([0-9a-f]{16})\.json$/.exec(e.name); if (m) remote.set(m[1], e.rev);
-  }
+  let remote = await cloud.boards();
+  const held = new Set(); // boards encore dans l'ancien rangement : ils ne sont pas supprimés, seulement en attente
   let bad = null;
+  const old = await cloud.oldBoards();
+  if (old.size) { bad = await tidy(old, remote, held); remote = await cloud.boards(); }
   for (const id of new Set([...S.recs.keys(), ...remote.keys()])) {
+    if (held.has(id)) continue;
     try { await syncBoard(id, remote.get(id)); } catch (e) {
       if (e instanceof cloud.AuthError || noNetwork(e)) throw e;
       bad = e; // un board en échec ne bloque pas les autres
@@ -81,18 +74,85 @@ async function pass() {
   if (bad) throw bad;
 }
 
+const lostHd = new Set();
+/** Envoie les images de doc qui ne sont pas encore dans le dossier cloud du board. */
+async function sendFiles(rec, doc) {
+  const up = rec.up ||= {}, todo = new Map();
+  for (const { a } of Object.values(doc.items)) if (!up[a.h]) todo.set(a.h, a);
+  if (!todo.size) return;
+  status.uploads += todo.size; S.emit('status');
+  try {
+    await pool([...todo.values()], 3, async (a) => {
+      let [t, f] = await Promise.all([db.getFile('thumbs', a.h), db.getFile('hd', a.h)]);
+      if (!f && !await cloud.hasFile(rec.id, 'images', S.hdFile(a))) { // peut-être dans le dossier d'un autre board
+        f = await S.hd(a).catch((e) => { if (e instanceof cloud.AuthError || noNetwork(e)) throw e; return null; });
+        t ||= f && await S.thumb(a).catch(() => null);
+        if (!f && !lostHd.has(a.h)) { lostHd.add(a.h); S.emit('error', new Error(`« ${a.name} » : HD introuvable, réimporte cette image.`)); }
+      }
+      if (f) await cloud.writeFile(rec.id, doc.name, 'images', S.hdFile(a), f);
+      if (t) await cloud.writeFile(rec.id, doc.name, 'thumbs', S.thumbFile(a), t);
+      if (f) { up[a.h] = 1; await db.del('queue', a.h); }
+      status.uploads--; S.emit('status');
+    });
+  } finally { status.uploads = 0; await S.saveNow(rec); }
+}
+
+/** Ancien rangement (images communes à tous les boards) : un dossier par board. Sans danger
+ *  si c'est interrompu ou fait par deux appareils à la fois : l'ancien fichier du board
+ *  n'est retiré qu'une fois le nouveau écrit. */
+async function tidy(old, remote, held) {
+  status.tidying = true; S.emit('status');
+  try {
+    const docs = new Map(), uses = {}; let bad = null;
+    for (const [id, rev] of old) try { docs.set(id, await fetchDoc(id, rev)); } catch (e) {
+      if (e instanceof cloud.AuthError || noNetwork(e)) throw e;
+      bad = e; held.add(id); // laissé en place, et les images copiées plutôt que déplacées
+    }
+    const assets = (d) => [...new Map(Object.values(d.items).map((i) => [i.a.h, i.a])).values()];
+    const files = (d) => assets(d).flatMap((a) => [{ kind: 'images', file: S.hdFile(a) }, { kind: 'thumbs', file: S.thumbFile(a) }]);
+    for (const d of docs.values()) for (const f of files(d)) uses[f.kind + f.file] = (uses[f.kind + f.file] || 0) + 1;
+    for (const [id, doc] of docs) try {
+      const need = [];
+      for (const f of files(doc)) {
+        const copy = --uses[f.kind + f.file] > 0 || !!bad; // la dernière utilisation déplace, les autres copient
+        if (!await cloud.hasFile(id, f.kind, f.file)) need.push({ ...f, copy });
+      }
+      await cloud.bringOld(id, doc.name, need);
+      for (const a of assets(doc)) for (const [kind, file, store] of [['images', S.hdFile(a), 'hd'], ['thumbs', S.thumbFile(a), 'thumbs']])
+        if (!await cloud.hasFile(id, kind, file)) { const b = await db.getFile(store, a.h); if (b) await cloud.writeFile(id, doc.name, kind, file, b); }
+      for (const f of files(doc)) if (cloud.hasOld(f.kind, f.file) && !await cloud.hasFile(id, f.kind, f.file)) throw new Error('Rangement du cloud incomplet, nouvel essai bientôt');
+      let rev = remote.get(id) || null;
+      for (let k = 0; ; k++) try {
+        const merged = rev ? M.merge(await fetchDoc(id, rev), doc) : doc;
+        await cloud.writeBoard(id, merged.name, JSON.stringify(merged), rev); break;
+      } catch (e) {
+        if (!(e instanceof cloud.ConflictError) || k > 3) throw e;
+        rev = (e.rev !== undefined ? e.rev : (await cloud.boards()).get(id)) || null;
+      }
+      await cloud.dropOld(id);
+    } catch (e) {
+      if (e instanceof cloud.AuthError || noNetwork(e)) throw e;
+      bad = e; held.add(id);
+    }
+    if (!bad) await cloud.sweepOld();
+    return bad;
+  } finally { status.tidying = false; }
+}
+
 async function fetchDoc(id, rev) {
-  let d; try { d = JSON.parse(await (await cloud.download('rev:' + rev)).text()); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  let d; try { d = JSON.parse(await (await cloud.readBoard(rev)).text()); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   if (!M.validBoard(d, id)) throw new Error('Fichier de board illisible dans le cloud : ' + id);
   return d;
 }
 
+/** Les images partent toujours avant le board : celles d'un board lu dans le cloud y sont déjà. */
+const sentBy = (doc) => Object.fromEntries([...M.hashes(doc)].map((h) => [h, 1]));
 async function syncBoard(id, rev, tries = 0) {
   let rec = S.recs.get(id);
   if (!rec) {
     if (await db.get('kv', 'del:' + id)) return; // supprimé ici pendant la synchro
     const doc = await fetchDoc(id, rev);
-    rec = { id, doc, rev, dirty: 0, offline: false, pending: null, gone: false };
+    rec = { id, doc, rev, up: sentBy(doc), dirty: 0, offline: false, pending: null, gone: false };
     S.recs.set(id, rec); await S.saveNow(rec); M.observe(doc); S.emit('boards'); return;
   }
   if (!rev && rec.rev && !rec.dirty) { // supprimé depuis un autre appareil
@@ -101,25 +161,27 @@ async function syncBoard(id, rev, tries = 0) {
     if (!rec.gone) { rec.gone = true; await S.saveNow(rec); S.emit('doc', rec); }
     return;
   }
-  if (rev && rec.rev === rev && !rec.dirty) return;
+  if (rev && rec.rev === rev && !rec.dirty && !rec.reread) return;
+  if (!rev && rec.rev && await cloud.alive(rec.rev)) rev = rec.rev; // liste du cloud en retard
+  if (!rev && rec.rev) { rec.rev = null; rec.up = {}; } // supprimé ailleurs mais modifié ici : on le recrée en entier
 
   const sent = rec.dirty;
   // rev inchangée sur un board en ligne : le cloud est déjà contenu dans la copie locale.
-  const theirs = rev && (rec.offline || rec.rev !== rev) ? await fetchDoc(id, rev) : null;
+  const theirs = rev && (rec.offline || rec.reread || rec.rev !== rev) ? await fetchDoc(id, rev) : null;
+  if (theirs) rec.up = { ...rec.up, ...sentBy(theirs) };
   const merged = theirs ? M.merge(rec.doc, theirs) : rec.doc;
   if (!theirs || M.canon(merged) !== M.canon(theirs)) {
-    // Image importée pendant cette passe : le board attend que son fichier soit parti.
-    const queued = new Set(await db.keys('queue'));
-    if ([...M.hashes(merged)].some((h) => queued.has(h))) { again = true; return; }
-    try { rev = (await cloud.upload(path(id), JSON.stringify(merged), rev ?? null)).rev; } catch (e) {
+    await sendFiles(rec, merged); // d'abord les images : aucun appareil ne voit une image sans fichier
+    try { rev = await cloud.writeBoard(id, merged.name, JSON.stringify(merged), rev ?? null); } catch (e) {
       if (!(e instanceof cloud.ConflictError) || tries > 4) throw e;
-      const now = e.rev !== undefined ? e.rev : (await cloud.list('/boards')).find((x) => x.name === id + '.json')?.rev;
-      if (now === null) rec.rev = null; // supprimé ailleurs, mais modifié ici : on le recrée
+      const now = e.rev !== undefined ? e.rev : (await cloud.boards()).get(id);
       return syncBoard(id, now ?? undefined, tries + 1);
     }
   }
+  // Le nom du dossier n'est qu'un confort : un échec ici ne bloque pas la synchro.
+  await cloud.rename(id, merged.name).catch((e) => { if (e instanceof cloud.AuthError || noNetwork(e)) throw e; console.warn(e); });
   if (!S.recs.has(id)) return;
-  rec.rev = rev; rec.dirty -= sent; rec.gone = false;
+  rec.rev = rev; rec.dirty -= sent; rec.gone = false; rec.reread = false;
   if (rec.offline) { rec.pending = M.diff(rec.doc, merged); S.emit('doc', rec); }
   else {
     const doc = M.merge(rec.doc, merged); // garde ce qui a été modifié pendant l'échange
@@ -143,7 +205,7 @@ export async function setOffline(rec, yes) {
   rec.offline = yes; downloads.delete(rec.id);
   if (yes) { await S.saveNow(rec); return fetchAll(rec); }
   // Retour en ligne : la copie redevient le miroir du cloud.
-  rec.pending = null; rec.rev = rec.rev && 'a-relire'; await S.saveNow(rec);
+  rec.pending = null; rec.reread = true; await S.saveNow(rec);
   S.emit('doc', rec); await S.trimHd(0); schedule(0);
 }
 
