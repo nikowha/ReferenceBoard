@@ -4,7 +4,7 @@ Board infini d'images de référence, dans l'esprit de PureRef. PWA pour Windows
 
 ## Mise en route (une fois)
 
-1. **Héberger l'app** : sur GitHub, *Settings → Pages → Deploy from a branch → `main` / `(root)`*. L'app arrive sur `https://nikowha.github.io/ReferenceBoard/`.
+1. **Héberger l'app** : sur GitHub, *Settings → Pages → Deploy from a branch → `main` / `(root)`*. L'app arrive sur `https://nikowha.github.io/ReferenceBoard/` (ancienne adresse ; l'actuelle est <https://referenceboard.neekau.workers.dev/>).
    **Ou sur Cloudflare** (gratuit, utile si `github.io` est bloqué) : *Workers & Pages → Create application → Import a repository*, choisis `ReferenceBoard`, garde le nom `referenceboard` et laisse la commande de build vide. La configuration est dans `wrangler.jsonc` ; seuls les fichiers de l'app sont mis en ligne (`.assetsignore`). N'active pas *Web Analytics* : son script modifierait la page et empêcherait le mode hors ligne.
 2. **Créer l'app Dropbox** : [dropbox.com/developers/apps](https://www.dropbox.com/developers/apps) → *Create app* → *Scoped access* → **App folder**.
    - Onglet *Permissions* : coche `files.content.read` et `files.content.write`, puis *Submit*.

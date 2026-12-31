@@ -1,9 +1,9 @@
 // Garde l'app elle-même disponible sans réseau. Les images sont dans IndexedDB, pas ici.
 // VERSION est calculée par « npm run release » : ne pas la modifier à la main.
-const VERSION = '4d69d70c79d6';
+const VERSION = '7a7da2daed6e';
 const FILES = {
   './': 'abe3f2dba250',
-  'style.css': 'a814f4a51ca8',
+  'style.css': 'ac29b03628ea',
   'manifest.webmanifest': '7abfe9690360',
   'icons/apple-touch-icon.png': '3521b259c6b3',
   'icons/icon-192.png': 'de70707758b8',
@@ -11,14 +11,14 @@ const FILES = {
   'icons/icon-maskable-512.png': '56d174daf738',
   'js/cloud.js': '6f7664069ed4',
   'js/cloudbase.js': '09e07ccf019a',
-  'js/config.js': '6374e2971bd6',
+  'js/config.js': '4290896bb7ce',
   'js/db.js': 'fe4c6979b618',
   'js/dropbox.js': '49396c84af54',
   'js/gdrive.js': '11f6296239cd',
   'js/geom.js': 'c8db555c0b24',
   'js/guard.js': 'c4ede9d606a7',
   'js/images.js': '07f3b84c301d',
-  'js/main.js': 'cde411d3c9fc',
+  'js/main.js': '0038d9b3d4b8',
   'js/model.js': '0dcc97be95f3',
   'js/store.js': '8678ff338b82',
   'js/sync.js': 'e528a07e5a00',

@@ -1,4 +1,5 @@
 // Point d'entrée : accueil, barre d'outils, dialogues, clavier, import.
+import { OLD_HOST, NEW_URL } from './config.js';
 import * as S from './store.js';
 import * as Y from './sync.js';
 import * as cloud from './cloud.js';
@@ -47,9 +48,11 @@ function home() {
         h('small', {}, [plural(Object.keys(r.doc.items).length, 'image'), new Date(t).toLocaleDateString('fr'), offlineText(r)].filter(Boolean).join(' · '))),
       h('button', { class: 'more', 'aria-label': 'Options de ' + r.doc.name, onclick: () => boardMenu(r) }, '⋯'));
   }), ...(all.length ? [] : [h('p', { class: 'none' }, 'Aucun board pour l’instant. Crées-en un, puis dépose, colle ou choisis tes images.')]));
-  const n = $('notice'), k = !cloud.connected();
-  n.hidden = !k;
-  if (k) n.replaceChildren(h('span', {}, 'Tes boards restent sur cet appareil tant qu’aucun cloud n’est connecté.'), h('button', { class: 'btn', onclick: settings }, 'Connecter un cloud'));
+  const n = $('notice'), k = !cloud.connected(), old = location.hostname === OLD_HOST;
+  n.hidden = !k && !old;
+  if (old) n.replaceChildren(h('span', {}, k && S.recs.size ? 'L’app a une nouvelle adresse. Connecte d’abord ton cloud ici pour y envoyer tes boards, puis ouvre la nouvelle.' : 'L’app a une nouvelle adresse. Quand cette page affiche « Synchronisé », continue sur la nouvelle : tes boards y reviendront en connectant le même cloud.'),
+    k && S.recs.size > 0 ? h('button', { class: 'btn', onclick: settings }, 'Connecter un cloud') : '', h('a', { class: 'btn link', href: NEW_URL }, 'Nouvelle adresse'));
+  else if (k) n.replaceChildren(h('span', {}, 'Tes boards restent sur cet appareil tant qu’aucun cloud n’est connecté.'), h('button', { class: 'btn', onclick: settings }, 'Connecter un cloud'));
   const s = $('home-status'); s.textContent = statusText(); s.className = 'status' + (Y.status.state === 'auth' ? ' lost' : Y.status.state === 'error' ? ' warn' : '');
 }
 async function newBoard() {
