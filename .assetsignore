@@ -1,0 +1,9 @@
+# Seuls les fichiers de l'app sont mis en ligne.
+/*
+!/index.html
+!/style.css
+!/manifest.webmanifest
+!/sw.js
+!/_headers
+!/js
+!/icons

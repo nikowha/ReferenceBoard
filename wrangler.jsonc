@@ -1,0 +1,7 @@
+// Hébergement Cloudflare : fichiers statiques seulement, aucun code serveur.
+// « name » doit être identique au nom du projet dans Cloudflare.
+{
+  "name": "referenceboard",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./" }
+}
